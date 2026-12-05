@@ -31,7 +31,6 @@ import {
   getCurrentStartYear,
 } from '../utils/financialYear';
 import {
-  clearAllLedgerData,
   createFinancialYear,
   deleteExpenseCategory,
   deleteMemberInvite,
@@ -93,10 +92,6 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
   const [categoryColor, setCategoryColor] = useState<string>(CATEGORY_COLOR_SWATCHES[0]);
   const [savingCategory, setSavingCategory] = useState(false);
   const [addingDefaults, setAddingDefaults] = useState(false);
-
-  // Clear ledger data confirmation
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  const [clearingAll, setClearingAll] = useState(false);
 
   const categoryUsageCount = useMemo(() => {
     const map = new Map<string, number>();
@@ -226,24 +221,6 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Unable to add categories.');
     } finally {
       setAddingDefaults(false);
-    }
-  };
-
-  const handleClearAllData = async () => {
-    setClearingAll(true);
-    try {
-      const removed = await clearAllLedgerData();
-      setConfirmClearOpen(false);
-      onNotify(
-        'success',
-        removed > 0
-          ? `Cleared ${removed} ledger records (financial years, society income, and expenses).`
-          : 'Database is already clean — no ledger records found.'
-      );
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Unable to clear ledger data.');
-    } finally {
-      setClearingAll(false);
     }
   };
 
@@ -761,46 +738,6 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
                     </div>
                   </div>
                 ))}
-              </div>
-            )}
-          </div>
-
-          <div className="lg:col-span-12 bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Reset Society Ledger Data</h3>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Permanently remove all financial years, society income, and expense records from
-                Firestore (your authorized member email list and login accounts remain intact).
-              </p>
-            </div>
-            {!confirmClearOpen ? (
-              <button
-                type="button"
-                onClick={() => setConfirmClearOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear All Ledger Data
-              </button>
-            ) : (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearOpen(false)}
-                  disabled={clearingAll}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearAllData}
-                  disabled={clearingAll}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-red-700 hover:bg-red-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  {clearingAll ? 'Clearing...' : 'Confirm Delete All'}
-                </button>
               </div>
             )}
           </div>
