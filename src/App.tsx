@@ -56,6 +56,8 @@ import { DashboardOverview } from './components/DashboardOverview';
 import { ExpenseLedgerView } from './components/ExpenseLedgerView';
 import { IncomeLedgerView } from './components/IncomeLedgerView';
 import { AdminManagementView } from './components/AdminManagementView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 function SocietyLedgerApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -477,7 +479,9 @@ function SocietyLedgerApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="compact" />
+
             {previewMemberMode && (
               <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -615,6 +619,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <SocietyLedgerApp />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }

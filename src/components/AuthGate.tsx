@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const SOCIETY_INFO = {
   name: 'Shyam Gopika Residency',
@@ -38,8 +39,20 @@ export const AuthGate: React.FC<AuthGateProps> = ({ user, accessDenied }) => {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
       const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (!msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+        return;
+      }
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const host = window.location.hostname || 'this domain';
+        setAuthError(
+          `"${host}" is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else {
         setAuthError(msg);
       }
     } finally {
@@ -164,7 +177,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ user, accessDenied }) => {
           <section className="px-5 pb-5 pt-4 sm:p-7 md:col-span-5 border-t border-slate-200 md:border-t-0 flex flex-col justify-center">
             <h2 className="text-base sm:text-lg font-semibold text-slate-900">Member Sign In</h2>
             <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-snug">
-              Use your society-registered Gmail to access expenses, FD income, and maintenance dues.
+              Use your society-registered Gmail to access society expenses, income, and reports.
             </p>
 
             {authError && (
@@ -184,7 +197,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ user, accessDenied }) => {
               <ArrowRight className="w-4 h-4" />
             </button>
 
-            <p className="mt-3 text-[11px] text-center md:text-left text-slate-500">
+            <div className="mt-2.5">
+              <PWAInstallButton variant="full" />
+            </div>
+
+            <p className="mt-2.5 text-[11px] text-center md:text-left text-slate-500">
               Authorized society Gmail accounts only.
             </p>
           </section>
