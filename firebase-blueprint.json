@@ -1,0 +1,981 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted registry of Society Admin UIDs granted administrative write access across the society ledger.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the society administrator."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Full display name of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified email address of the administrator."
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who granted this role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "displayName", "email", "grantedBy", "createdAt"]
+    },
+    "MemberInvite": {
+      "title": "MemberInvite",
+      "description": "Admin-managed allowlist of Gmail addresses permitted to sign in to the society ledger.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "description": "Lowercase Gmail address matching the document ID."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Full name of the authorized society member."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "description": "Optional member phone number."
+        },
+        "flatId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Linked flat document ID in /flats."
+        },
+        "wing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Wing or tower label."
+        },
+        "flatNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Flat or unit number."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Assigned role upon Google Sign-In."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"],
+          "description": "Whether this email is currently allowed to access the app."
+        },
+        "linkedUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Firebase Auth UID recorded once the member signs in."
+        },
+        "invitedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who added this email."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of allowlist creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["email", "fullName", "phone", "flatId", "wing", "flatNumber", "role", "status", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "PII-isolated society member profile auto-provisioned from an approved MemberInvite upon Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Full name of the society member."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Member email address (PII)."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "description": "Member contact phone number (PII)."
+        },
+        "flatId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Linked flat document ID in /flats."
+        },
+        "wing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Building or wing identifier."
+        },
+        "flatNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Flat or unit number."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Role label synchronized from admin invite."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"],
+          "description": "Membership status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "fullName", "email", "wing", "flatNumber", "role", "status", "createdAt", "updatedAt"]
+    },
+    "FlatUnit": {
+      "title": "FlatUnit",
+      "description": "Residential society flat/unit record storing maintenance rate and authorized resident email/UID mapping.",
+      "type": "object",
+      "properties": {
+        "flatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique identifier for the flat."
+        },
+        "wing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Wing or block identifier."
+        },
+        "flatNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display unit number."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Registered flat owner or primary resident name."
+        },
+        "residentUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Linked Firebase Auth UID of the resident, or empty string."
+        },
+        "residentEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Lowercase authorized member Gmail linked to this flat."
+        },
+        "defaultMonthlyFee": {
+          "type": "number",
+          "description": "Standard monthly maintenance assessment in INR."
+        },
+        "areaSqFt": {
+          "type": "number",
+          "description": "Built-up flat area in square feet."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the unit is currently billed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["flatId", "wing", "flatNumber", "ownerName", "residentUid", "defaultMonthlyFee", "areaSqFt", "isActive", "createdAt", "updatedAt"]
+    },
+    "FinancialYear": {
+      "title": "FinancialYear",
+      "description": "Indian Financial Year period running strictly from 1 April to 31 March of the following year.",
+      "type": "object",
+      "properties": {
+        "fyId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^FY[0-9]{4}-[0-9]{2}$",
+          "description": "Canonical FY ID, e.g., FY2026-27."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "description": "Display label, e.g., FY 2026-27."
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-04-01$",
+          "description": "Start date fixed to April 1 (YYYY-04-01)."
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-03-31$",
+          "description": "End date fixed to March 31 of the next year (YYYY-03-31)."
+        },
+        "annualBudget": {
+          "type": "number",
+          "description": "Approved annual expense budget in INR."
+        },
+        "monthlyBaseFee": {
+          "type": "number",
+          "description": "Default monthly maintenance rate per flat in INR for this FY."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"],
+          "description": "Fiscal period state."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who created this financial year."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["fyId", "label", "startDate", "endDate", "annualBudget", "monthlyBaseFee", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SocietyExpense": {
+      "title": "SocietyExpense",
+      "description": "Itemized residential society expense bound to a specific April–March financial year and fiscal month index.",
+      "type": "object",
+      "properties": {
+        "expenseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique expense document ID."
+        },
+        "financialYearId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^FY[0-9]{4}-[0-9]{2}$",
+          "description": "Foreign key to /financialYears/{fyId}."
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date string (YYYY-MM-DD) within the FY window."
+        },
+        "fyMonthIndex": {
+          "type": "number",
+          "description": "Fiscal month order (1 = April ... 12 = March)."
+        },
+        "monthLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "description": "Human-readable month label."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Admin-managed expense category name."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Concise description of the expense."
+        },
+        "vendorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Optional payee or vendor name (unused when simplified)."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in INR."
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Cash", "Cheque"],
+          "description": "Mode used by society to pay expense (Cash or Cheque)."
+        },
+        "invoiceRef": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Optional invoice reference."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional remarks."
+        },
+        "hasReceipt": {
+          "type": "boolean",
+          "description": "Whether a payment receipt image is stored in /expenses/{expenseId}/attachments/receipt."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who recorded the expense."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "expenseId",
+        "financialYearId",
+        "expenseDate",
+        "fyMonthIndex",
+        "monthLabel",
+        "category",
+        "title",
+        "vendorName",
+        "amount",
+        "paymentMode",
+        "invoiceRef",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberDue": {
+      "title": "MemberDue",
+      "description": "Maintenance fee or special levy billed to a specific flat/member within a financial year (what the member owes).",
+      "type": "object",
+      "properties": {
+        "dueId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique due document ID."
+        },
+        "financialYearId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^FY[0-9]{4}-[0-9]{2}$",
+          "description": "Foreign key to /financialYears/{fyId}."
+        },
+        "flatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key to /flats/{flatId}."
+        },
+        "flatNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display unit number."
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Linked resident Firebase Auth UID or 'unassigned'."
+        },
+        "memberEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Lowercase authorized Gmail address of the flat resident for instant email-scoped access."
+        },
+        "fyMonthIndex": {
+          "type": "number",
+          "description": "Fiscal month index (1 = April ... 12 = March)."
+        },
+        "billingMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Billing calendar month (YYYY-MM)."
+        },
+        "monthLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "description": "Human-readable billing month."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["maintenance", "special_levy"],
+          "description": "Assessment classification."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Charge title."
+        },
+        "amountOwed": {
+          "type": "number",
+          "description": "Total amount billed/owed in INR."
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Payment due date (YYYY-MM-DD)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who generated the due."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "dueId",
+        "financialYearId",
+        "flatId",
+        "flatNumber",
+        "memberUid",
+        "fyMonthIndex",
+        "billingMonth",
+        "monthLabel",
+        "type",
+        "title",
+        "amountOwed",
+        "dueDate",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberPayment": {
+      "title": "MemberPayment",
+      "description": "Recorded payment receipt credited to a flat/member within a financial year (what the member has paid).",
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique payment document ID."
+        },
+        "financialYearId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^FY[0-9]{4}-[0-9]{2}$",
+          "description": "Foreign key to /financialYears/{fyId}."
+        },
+        "flatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key to /flats/{flatId}."
+        },
+        "flatNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display flat number."
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Linked resident Firebase Auth UID or 'unassigned'."
+        },
+        "memberEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Lowercase authorized Gmail address of the flat resident for instant email-scoped access."
+        },
+        "fyMonthIndex": {
+          "type": "number",
+          "description": "Fiscal month index (1 = April ... 12 = March)."
+        },
+        "monthLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "description": "Month label of payment receipt."
+        },
+        "amountPaid": {
+          "type": "number",
+          "description": "Amount paid in INR."
+        },
+        "paymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Payment date (YYYY-MM-DD)."
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["UPI", "NEFT", "Cheque", "Cash"],
+          "description": "Payment method."
+        },
+        "referenceNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "UPI UTR, NEFT reference, or cheque number."
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Unique receipt code."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional receipt notes."
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who recorded the payment."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        }
+      },
+      "required": [
+        "paymentId",
+        "financialYearId",
+        "flatId",
+        "flatNumber",
+        "memberUid",
+        "fyMonthIndex",
+        "monthLabel",
+        "amountPaid",
+        "paymentDate",
+        "paymentMode",
+        "referenceNo",
+        "receiptNumber",
+        "notes",
+        "recordedBy",
+        "createdAt"
+      ]
+    },
+    "ExpenseCategoryItem": {
+      "title": "ExpenseCategoryItem",
+      "description": "Admin-managed custom expense category with chart color and active state.",
+      "type": "object",
+      "properties": {
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique category document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Display name of the expense category."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Hex accent color used in charts and reports."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether this category is selectable for new expenses."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who created this category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "categoryId",
+        "name",
+        "color",
+        "isActive",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SocietyIncome": {
+      "title": "SocietyIncome",
+      "description": "Society account income strictly classified into FD, Annual Maintenance, or Other Income bound to an April–March financial year.",
+      "type": "object",
+      "properties": {
+        "incomeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique income record document ID."
+        },
+        "financialYearId": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^FY[0-9]{4}-[0-9]{2}$",
+          "description": "Foreign key to /financialYears/{fyId}."
+        },
+        "creditDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date (YYYY-MM-DD) when income/FD interest was credited to society account."
+        },
+        "fyMonthIndex": {
+          "type": "number",
+          "description": "Fiscal month index (1 = April ... 12 = March)."
+        },
+        "fyQuarter": {
+          "type": "string",
+          "enum": ["Q1", "Q2", "Q3", "Q4"],
+          "description": "Indian financial year quarter (Q1 Apr–Jun, Q2 Jul–Sep, Q3 Oct–Dec, Q4 Jan–Mar)."
+        },
+        "monthLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "description": "Human-readable credit month label."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["FD", "Annual Maintenance", "Other Income"],
+          "description": "Society income source restricted strictly to FD, Annual Maintenance, or Other Income."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Concise description of the credited income."
+        },
+        "bankOrPayer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Bank name or payer name."
+        },
+        "fdAccountNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Optional FD receipt number or bank account reference."
+        },
+        "grossAmount": {
+          "type": "number",
+          "description": "Gross interest or income amount in INR before TDS."
+        },
+        "tdsDeducted": {
+          "type": "number",
+          "description": "Optional TDS deducted by bank in INR (0 if none)."
+        },
+        "netAmount": {
+          "type": "number",
+          "description": "Net amount credited to society account in INR."
+        },
+        "creditMode": {
+          "type": "string",
+          "enum": ["Bank Credit", "NEFT", "UPI", "Cheque", "Cash"],
+          "description": "Mode of credit into society bank account."
+        },
+        "referenceNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Bank transaction reference, UTR, or advice number."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional treasurer notes or FD maturity remarks."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who recorded the income."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "incomeId",
+        "financialYearId",
+        "creditDate",
+        "fyMonthIndex",
+        "fyQuarter",
+        "monthLabel",
+        "source",
+        "title",
+        "bankOrPayer",
+        "fdAccountNo",
+        "grossAmount",
+        "tdsDeducted",
+        "netAmount",
+        "creditMode",
+        "referenceNo",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseReceiptAttachment": {
+      "title": "ExpenseReceiptAttachment",
+      "description": "Optional compressed payment receipt image stored in a subcollection to keep expense list queries lightweight.",
+      "type": "object",
+      "properties": {
+        "attachmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Attachment document ID ('receipt')."
+        },
+        "expenseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent expense document ID."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Original uploaded image file name."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"],
+          "description": "Image MIME type."
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 350000,
+          "description": "Compressed image data URL."
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who uploaded the receipt."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of upload."
+        }
+      },
+      "required": [
+        "attachmentId",
+        "expenseId",
+        "fileName",
+        "mimeType",
+        "dataUrl",
+        "uploadedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Trusted society administrator role registry."
+    },
+    "/memberInvites/{emailKey}": {
+      "schema": { "$ref": "#/entities/MemberInvite" },
+      "description": "Admin-managed email allowlist controlling which Google accounts may log in as society members or admins."
+    },
+    "/members/{uid}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "PII-isolated society member profiles auto-provisioned from approved invites."
+    },
+    "/flats/{flatId}": {
+      "schema": { "$ref": "#/entities/FlatUnit" },
+      "description": "Residential society flats with monthly maintenance defaults and authorized resident email link."
+    },
+    "/financialYears/{fyId}": {
+      "schema": { "$ref": "#/entities/FinancialYear" },
+      "description": "April 1 – March 31 financial year definitions and annual expense budgets."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SocietyExpense" },
+      "description": "Society-level expenses indexed by financialYearId and fyMonthIndex."
+    },
+    "/dues/{dueId}": {
+      "schema": { "$ref": "#/entities/MemberDue" },
+      "description": "Member maintenance and special levy obligations (owed amounts)."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/MemberPayment" },
+      "description": "Member payment receipts (paid amounts) reconciled against dues."
+    },
+    "/expenseCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ExpenseCategoryItem" },
+      "description": "Admin-managed custom expense categories for society ledger classification and reporting."
+    },
+    "/societyIncomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/SocietyIncome" },
+      "description": "Society FD interest (quarterly) and other non-maintenance income receipts indexed by financialYearId and fyMonthIndex."
+    },
+    "/expenses/{expenseId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/ExpenseReceiptAttachment" },
+      "description": "Optional compressed payment receipt images loaded on-demand per expense."
+    }
+  }
+}

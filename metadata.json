@@ -1,0 +1,6 @@
+{
+  "name": "Society Ledger",
+  "description": "Financial-year (1 April – 31 March) residential society expense management, graphical reporting, and member payment tracking (owed vs. paid) with role-based access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

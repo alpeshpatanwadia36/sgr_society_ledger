@@ -1,0 +1,648 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string && emailKey.size() >= 3 && emailKey.size() <= 160 &&
+        emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidFyId(fyId) {
+      return fyId is string && fyId.size() >= 9 && fyId.size() <= 12 && fyId.matches('^FY[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // Strict Invite-Only Check: Only admin-added active Gmail addresses may access as members
+    function hasActiveInvite() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/memberInvites/$(userEmailLower())) &&
+        get(/databases/$(database)/documents/memberInvites/$(userEmailLower())).data.status == 'active';
+    }
+
+    function hasAdminInvite() {
+      return hasActiveInvite() &&
+        get(/databases/$(database)/documents/memberInvites/$(userEmailLower())).data.role == 'admin';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        userEmailLower() == 'vasad36@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        hasAdminInvite()
+      );
+    }
+
+    function isActiveMember() {
+      return isVerifiedUser() &&
+        hasActiveInvite() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Synchronized verbatim with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidAdminRole(data, docId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) && data.uid == docId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMemberInvite(data, docId) {
+      return data.keys().hasAll([
+          'email', 'fullName', 'phone', 'flatId', 'wing', 'flatNumber', 'role', 'status', 'invitedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'fullName', 'phone', 'flatId', 'wing', 'flatNumber', 'role', 'status', 'linkedUid', 'invitedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEmailKey(data.email) && data.email == docId &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.phone is string && data.phone.size() <= 20 &&
+        data.flatId is string && data.flatId.size() <= 64 && data.flatId.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.wing is string && data.wing.size() >= 1 && data.wing.size() <= 16 &&
+        data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 24 &&
+        data.role in ['admin', 'member'] &&
+        data.status in ['active', 'revoked'] &&
+        (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128 && data.linkedUid.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+        isValidId(data.invitedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberProfile(data, docId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'wing', 'flatNumber', 'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'phone', 'flatId', 'wing', 'flatNumber', 'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == docId &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+        (!('flatId' in data) || (data.flatId is string && data.flatId.size() <= 64 && data.flatId.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+        data.wing is string && data.wing.size() >= 1 && data.wing.size() <= 16 &&
+        data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 24 &&
+        data.role in ['admin', 'member'] &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFlatUnit(data, docId) {
+      return data.keys().hasAll([
+          'flatId', 'wing', 'flatNumber', 'ownerName', 'residentUid', 'defaultMonthlyFee', 'areaSqFt', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'flatId', 'wing', 'flatNumber', 'ownerName', 'residentUid', 'residentEmail', 'defaultMonthlyFee', 'areaSqFt', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.flatId) && data.flatId == docId && data.flatId.size() <= 64 &&
+        data.wing is string && data.wing.size() >= 1 && data.wing.size() <= 16 &&
+        data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 24 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.residentUid is string && data.residentUid.size() <= 128 && data.residentUid.matches('^[a-zA-Z0-9_\\-]*$') &&
+        (!('residentEmail' in data) || (data.residentEmail is string && data.residentEmail.size() <= 160)) &&
+        data.defaultMonthlyFee is number && data.defaultMonthlyFee >= 0 && data.defaultMonthlyFee <= 500000 &&
+        data.areaSqFt is number && data.areaSqFt >= 0 && data.areaSqFt <= 50000 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinancialYear(data, docId) {
+      return data.keys().hasAll([
+          'fyId', 'label', 'startDate', 'endDate', 'annualBudget', 'monthlyBaseFee', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fyId', 'label', 'startDate', 'endDate', 'annualBudget', 'monthlyBaseFee', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidFyId(data.fyId) && data.fyId == docId &&
+        data.label is string && data.label.size() >= 4 && data.label.size() <= 32 &&
+        data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^[0-9]{4}-04-01$') &&
+        data.endDate is string && data.endDate.size() == 10 && data.endDate.matches('^[0-9]{4}-03-31$') &&
+        data.annualBudget is number && data.annualBudget >= 0 && data.annualBudget <= 100000000 &&
+        data.monthlyBaseFee is number && data.monthlyBaseFee >= 0 && data.monthlyBaseFee <= 500000 &&
+        data.status in ['open', 'closed'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocietyExpense(data, docId) {
+      return data.keys().hasAll([
+          'expenseId', 'financialYearId', 'expenseDate', 'fyMonthIndex', 'monthLabel',
+          'category', 'title', 'vendorName', 'amount', 'paymentMode',
+          'invoiceRef', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'expenseId', 'financialYearId', 'expenseDate', 'fyMonthIndex', 'monthLabel',
+          'category', 'title', 'vendorName', 'amount', 'paymentMode',
+          'invoiceRef', 'notes', 'hasReceipt', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.expenseId) && data.expenseId == docId &&
+        isValidFyId(data.financialYearId) &&
+        isValidIsoDate(data.expenseDate) &&
+        data.fyMonthIndex is int && data.fyMonthIndex >= 1 && data.fyMonthIndex <= 12 &&
+        data.monthLabel is string && data.monthLabel.size() >= 3 && data.monthLabel.size() <= 24 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 48 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.vendorName is string && data.vendorName.size() <= 100 &&
+        data.amount is number && data.amount > 0 && data.amount <= 50000000 &&
+        data.paymentMode in ['Cash', 'Cheque', 'UPI', 'NEFT', 'Card'] &&
+        data.invoiceRef is string && data.invoiceRef.size() <= 64 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        (!('hasReceipt' in data) || data.hasReceipt is bool) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseAttachment(data, docId, expenseId) {
+      return data.keys().hasAll([
+          'attachmentId', 'expenseId', 'fileName', 'mimeType', 'dataUrl', 'uploadedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'attachmentId', 'expenseId', 'fileName', 'mimeType', 'dataUrl', 'uploadedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.attachmentId) && data.attachmentId == docId && data.attachmentId == 'receipt' &&
+        isValidId(data.expenseId) && data.expenseId == expenseId &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 140 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 350000 &&
+        data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        isValidId(data.uploadedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberDue(data, docId) {
+      return data.keys().hasAll([
+          'dueId', 'financialYearId', 'flatId', 'flatNumber', 'memberUid',
+          'fyMonthIndex', 'billingMonth', 'monthLabel', 'type', 'title',
+          'amountOwed', 'dueDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dueId', 'financialYearId', 'flatId', 'flatNumber', 'memberUid', 'memberEmail',
+          'fyMonthIndex', 'billingMonth', 'monthLabel', 'type', 'title',
+          'amountOwed', 'dueDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.dueId) && data.dueId == docId &&
+        isValidFyId(data.financialYearId) &&
+        isValidId(data.flatId) && data.flatId.size() <= 64 &&
+        data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 24 &&
+        isValidId(data.memberUid) &&
+        (!('memberEmail' in data) || (data.memberEmail is string && data.memberEmail.size() <= 160)) &&
+        data.fyMonthIndex is int && data.fyMonthIndex >= 1 && data.fyMonthIndex <= 12 &&
+        data.billingMonth is string && data.billingMonth.size() == 7 && data.billingMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.monthLabel is string && data.monthLabel.size() >= 3 && data.monthLabel.size() <= 24 &&
+        data.type in ['maintenance', 'special_levy'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.amountOwed is number && data.amountOwed > 0 && data.amountOwed <= 5000000 &&
+        isValidIsoDate(data.dueDate) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPayment(data, docId) {
+      return data.keys().hasAll([
+          'paymentId', 'financialYearId', 'flatId', 'flatNumber', 'memberUid',
+          'fyMonthIndex', 'monthLabel', 'amountPaid', 'paymentDate', 'paymentMode',
+          'referenceNo', 'receiptNumber', 'notes', 'recordedBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'paymentId', 'financialYearId', 'flatId', 'flatNumber', 'memberUid', 'memberEmail',
+          'fyMonthIndex', 'monthLabel', 'amountPaid', 'paymentDate', 'paymentMode',
+          'referenceNo', 'receiptNumber', 'notes', 'recordedBy', 'createdAt'
+        ]) &&
+        isValidId(data.paymentId) && data.paymentId == docId &&
+        isValidFyId(data.financialYearId) &&
+        isValidId(data.flatId) && data.flatId.size() <= 64 &&
+        data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 24 &&
+        isValidId(data.memberUid) &&
+        (!('memberEmail' in data) || (data.memberEmail is string && data.memberEmail.size() <= 160)) &&
+        data.fyMonthIndex is int && data.fyMonthIndex >= 1 && data.fyMonthIndex <= 12 &&
+        data.monthLabel is string && data.monthLabel.size() >= 3 && data.monthLabel.size() <= 24 &&
+        data.amountPaid is number && data.amountPaid > 0 && data.amountPaid <= 5000000 &&
+        isValidIsoDate(data.paymentDate) &&
+        data.paymentMode in ['UPI', 'NEFT', 'Cheque', 'Cash'] &&
+        data.referenceNo is string && data.referenceNo.size() <= 80 &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        isValidId(data.recordedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExpenseCategory(data, docId) {
+      return data.keys().hasAll([
+          'categoryId', 'name', 'color', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'categoryId', 'name', 'color', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.categoryId) && data.categoryId == docId && data.categoryId.size() <= 64 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 48 &&
+        data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$') &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocietyIncome(data, docId) {
+      return data.keys().hasAll([
+          'incomeId', 'financialYearId', 'creditDate', 'fyMonthIndex', 'fyQuarter', 'monthLabel',
+          'source', 'title', 'bankOrPayer', 'fdAccountNo', 'grossAmount', 'tdsDeducted', 'netAmount',
+          'creditMode', 'referenceNo', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'incomeId', 'financialYearId', 'creditDate', 'fyMonthIndex', 'fyQuarter', 'monthLabel',
+          'source', 'title', 'bankOrPayer', 'fdAccountNo', 'grossAmount', 'tdsDeducted', 'netAmount',
+          'creditMode', 'referenceNo', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.incomeId) && data.incomeId == docId &&
+        isValidFyId(data.financialYearId) &&
+        isValidIsoDate(data.creditDate) &&
+        data.fyMonthIndex is int && data.fyMonthIndex >= 1 && data.fyMonthIndex <= 12 &&
+        data.fyQuarter in ['Q1', 'Q2', 'Q3', 'Q4'] &&
+        data.monthLabel is string && data.monthLabel.size() >= 3 && data.monthLabel.size() <= 24 &&
+        data.source in ['FD', 'Annual Maintenance', 'Other Income'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.bankOrPayer is string && data.bankOrPayer.size() >= 1 && data.bankOrPayer.size() <= 100 &&
+        data.fdAccountNo is string && data.fdAccountNo.size() <= 64 &&
+        data.grossAmount is number && data.grossAmount > 0 && data.grossAmount <= 50000000 &&
+        data.tdsDeducted is number && data.tdsDeducted >= 0 && data.tdsDeducted <= 50000000 &&
+        data.netAmount is number && data.netAmount > 0 && data.netAmount <= 50000000 &&
+        data.creditMode in ['Bank Credit', 'NEFT', 'UPI', 'Cheque', 'Cash'] &&
+        data.referenceNo is string && data.referenceNo.size() <= 80 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Trusted Admin Registry
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) &&
+        isValidAdminRole(incoming(), uid) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // 2. Admin-Managed Authorized Member Email Allowlist (Invite-Only Gate)
+    match /memberInvites/{emailKey} {
+      allow get: if isVerifiedUser() && isValidEmailKey(emailKey) && (isAdmin() || emailKey == userEmailLower());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() && isValidEmailKey(emailKey) &&
+        isValidMemberInvite(incoming(), emailKey) &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() && isValidEmailKey(emailKey) &&
+        isValidMemberInvite(incoming(), emailKey) &&
+        incoming().email == existing().email &&
+        incoming().invitedBy == existing().invitedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin edits invite details, flat link, role, or revokes access
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'flatId', 'wing', 'flatNumber', 'role', 'status', 'linkedUid', 'updatedAt'
+          ])) ||
+          // Tier 2: Invited member stamps their own Firebase Auth UID on first sign-in
+          (emailKey == userEmailLower() &&
+            existing().status == 'active' &&
+            incoming().linkedUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidEmailKey(emailKey) && isAdmin();
+    }
+
+    // 3. PII-Isolated Member Profiles (Strictly Invite-Only — No Public Self-Registration)
+    match /members/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isActiveMember() && existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() && isValidId(uid) &&
+        isValidMemberProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Auto-provision allowed ONLY if the user's verified Gmail is actively allowlisted
+          (isOwner(uid) &&
+            hasActiveInvite() &&
+            incoming().role == 'member' &&
+            incoming().status == 'active' &&
+            incoming().email.lower() == userEmailLower()) ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedUser() && isValidId(uid) &&
+        isValidMemberProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Society Admin updates flat link, role, status, or contact info
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'flatId', 'wing', 'flatNumber', 'role', 'status', 'updatedAt'
+          ])) ||
+          // Tier 2: Active invited member syncs own non-privileged profile fields from invite
+          (isOwner(uid) &&
+            hasActiveInvite() &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'wing', 'flatNumber', 'flatId', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // 4. Society Flats / Units
+    match /flats/{flatId} {
+      allow get: if isVerifiedUser() && isValidId(flatId) && (
+        isAdmin() ||
+        (isActiveMember() && (existing().residentUid == request.auth.uid || existing().residentEmail == userEmailLower()))
+      );
+      allow list: if isAdmin() || (isActiveMember() && existing().residentEmail == userEmailLower());
+
+      allow create: if isVerifiedUser() && isValidId(flatId) &&
+        isValidFlatUnit(incoming(), flatId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() && isValidId(flatId) &&
+        isValidFlatUnit(incoming(), flatId) &&
+        incoming().flatId == existing().flatId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'wing', 'flatNumber', 'ownerName', 'residentUid', 'residentEmail', 'defaultMonthlyFee', 'areaSqFt', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(flatId) && isAdmin();
+    }
+
+    // 5. Financial Years (1 April – 31 March)
+    match /financialYears/{fyId} {
+      allow get: if isVerifiedUser() && isValidFyId(fyId) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && existing().status in ['open', 'closed']);
+
+      allow create: if isVerifiedUser() && isValidFyId(fyId) &&
+        isValidFinancialYear(incoming(), fyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() && isValidFyId(fyId) &&
+        isValidFinancialYear(incoming(), fyId) &&
+        incoming().fyId == existing().fyId &&
+        incoming().startDate == existing().startDate &&
+        incoming().endDate == existing().endDate &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() && (
+          (existing().status == 'open' && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'annualBudget', 'monthlyBaseFee', 'status', 'updatedAt'])) ||
+          (existing().status == 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidFyId(fyId) && isAdmin();
+    }
+
+    // 6. Society Expenses (Year-Wise & Month-Wise)
+    match /expenses/{expenseId} {
+      allow get: if isVerifiedUser() && isValidId(expenseId) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && existing().fyMonthIndex >= 1 && existing().fyMonthIndex <= 12);
+
+      allow create: if isVerifiedUser() && isValidId(expenseId) &&
+        isValidSocietyExpense(incoming(), expenseId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        exists(/databases/$(database)/documents/financialYears/$(incoming().financialYearId));
+
+      allow update: if isVerifiedUser() && isValidId(expenseId) &&
+        isValidSocietyExpense(incoming(), expenseId) &&
+        incoming().expenseId == existing().expenseId &&
+        incoming().financialYearId == existing().financialYearId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'expenseDate', 'fyMonthIndex', 'monthLabel', 'category', 'title',
+          'vendorName', 'amount', 'paymentMode', 'invoiceRef', 'notes', 'hasReceipt', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && isAdmin();
+
+      // 6b. Optional Payment Receipt Image Subcollection (Loaded On-Demand)
+      match /attachments/{attachmentId} {
+        allow get: if isVerifiedUser() && isValidId(expenseId) && isValidId(attachmentId) &&
+          (isAdmin() || isActiveMember()) &&
+          exists(/databases/$(database)/documents/expenses/$(expenseId));
+        allow list: if false;
+
+        allow create: if isVerifiedUser() && isValidId(expenseId) && isValidId(attachmentId) &&
+          isValidExpenseAttachment(incoming(), attachmentId, expenseId) &&
+          incoming().uploadedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isAdmin() &&
+          exists(/databases/$(database)/documents/expenses/$(expenseId));
+
+        allow update: if isVerifiedUser() && isValidId(expenseId) && isValidId(attachmentId) &&
+          isValidExpenseAttachment(incoming(), attachmentId, expenseId) &&
+          incoming().attachmentId == existing().attachmentId &&
+          incoming().expenseId == existing().expenseId &&
+          incoming().uploadedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fileName', 'mimeType', 'dataUrl', 'uploadedBy', 'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/expenses/$(expenseId));
+
+        allow delete: if isVerifiedUser() && isValidId(expenseId) && isValidId(attachmentId) && isAdmin();
+      }
+    }
+
+    // 7. Member Dues / Assessments (What Members Owe — Private per Authorized Member Email)
+    match /dues/{dueId} {
+      allow get: if isVerifiedUser() && isValidId(dueId) && (
+        isAdmin() ||
+        (isActiveMember() && (existing().memberUid == request.auth.uid || existing().memberEmail == userEmailLower()))
+      );
+      allow list: if isAdmin() || (isActiveMember() && existing().memberEmail == userEmailLower());
+
+      allow create: if isVerifiedUser() && isValidId(dueId) &&
+        isValidMemberDue(incoming(), dueId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        exists(/databases/$(database)/documents/financialYears/$(incoming().financialYearId)) &&
+        exists(/databases/$(database)/documents/flats/$(incoming().flatId));
+
+      allow update: if isVerifiedUser() && isValidId(dueId) &&
+        isValidMemberDue(incoming(), dueId) &&
+        incoming().dueId == existing().dueId &&
+        incoming().financialYearId == existing().financialYearId &&
+        incoming().flatId == existing().flatId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'flatNumber', 'memberUid', 'memberEmail', 'title', 'amountOwed', 'dueDate', 'type', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(dueId) && isAdmin();
+    }
+
+    // 8. Member Payment Receipts (What Members Have Paid — Private per Authorized Member Email)
+    match /payments/{paymentId} {
+      allow get: if isVerifiedUser() && isValidId(paymentId) && (
+        isAdmin() ||
+        (isActiveMember() && (existing().memberUid == request.auth.uid || existing().memberEmail == userEmailLower()))
+      );
+      allow list: if isAdmin() || (isActiveMember() && existing().memberEmail == userEmailLower());
+
+      allow create: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidMemberPayment(incoming(), paymentId) &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin() &&
+        exists(/databases/$(database)/documents/financialYears/$(incoming().financialYearId)) &&
+        exists(/databases/$(database)/documents/flats/$(incoming().flatId));
+
+      allow update: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidMemberPayment(incoming(), paymentId) &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().financialYearId == existing().financialYearId &&
+        incoming().flatId == existing().flatId &&
+        incoming().recordedBy == existing().recordedBy &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'flatNumber', 'memberUid', 'memberEmail', 'amountPaid', 'paymentDate', 'paymentMode', 'referenceNo', 'notes'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && isAdmin();
+    }
+
+    // 9. Admin-Managed Expense Categories
+    match /expenseCategories/{categoryId} {
+      allow get: if isVerifiedUser() && isValidId(categoryId) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && existing().isActive in [true, false]);
+
+      allow create: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidExpenseCategory(incoming(), categoryId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidExpenseCategory(incoming(), categoryId) &&
+        incoming().categoryId == existing().categoryId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'color', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(categoryId) && isAdmin();
+    }
+
+    // 10. Society FD Interest & Other Income Receipts
+    match /societyIncomes/{incomeId} {
+      allow get: if isVerifiedUser() && isValidId(incomeId) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && existing().fyMonthIndex >= 1 && existing().fyMonthIndex <= 12);
+
+      allow create: if isVerifiedUser() && isValidId(incomeId) &&
+        isValidSocietyIncome(incoming(), incomeId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        exists(/databases/$(database)/documents/financialYears/$(incoming().financialYearId));
+
+      allow update: if isVerifiedUser() && isValidId(incomeId) &&
+        isValidSocietyIncome(incoming(), incomeId) &&
+        incoming().incomeId == existing().incomeId &&
+        incoming().financialYearId == existing().financialYearId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'creditDate', 'fyMonthIndex', 'fyQuarter', 'monthLabel', 'source', 'title',
+          'bankOrPayer', 'fdAccountNo', 'grossAmount', 'tdsDeducted', 'netAmount',
+          'creditMode', 'referenceNo', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(incomeId) && isAdmin();
+    }
+  }
+}
