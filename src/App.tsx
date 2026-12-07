@@ -42,6 +42,7 @@ import type {
   AppView,
   ExpenseCategoryItem,
   FinancialYear,
+  IncomeCategoryItem,
   MemberInvite,
   MemberProfile,
   SocietyExpense,
@@ -77,7 +78,7 @@ function SocietyLedgerApp() {
 
   // Navigation & Global FY State
   const [activeView, setActiveView] = useState<AppView>('overview');
-  const [adminTab, setAdminTab] = useState<'members' | 'fy' | 'categories'>('members');
+  const [adminTab, setAdminTab] = useState<'members' | 'fy' | 'categories' | 'incomeCategories'>('members');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeFyId, setActiveFyId] = useState<string>(getCurrentFyId());
   const [expenseMonthFilter, setExpenseMonthFilter] = useState<number | 'all'>('all');
@@ -92,6 +93,7 @@ function SocietyLedgerApp() {
   const [allExpenses, setAllExpenses] = useState<SocietyExpense[]>([]);
   const [allIncomes, setAllIncomes] = useState<SocietyIncome[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryItem[]>([]);
+  const [incomeCategories, setIncomeCategories] = useState<IncomeCategoryItem[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
@@ -205,6 +207,22 @@ function SocietyLedgerApp() {
       (error) => handleFirestoreError(error, OperationType.LIST, 'expenseCategories')
     );
 
+    const incCatQuery = query(
+      collection(db, 'incomeCategories'),
+      where('isActive', 'in', [true, false]),
+      limit(100)
+    );
+    const unsubIncCat = onSnapshot(
+      incCatQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as IncomeCategoryItem)
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setIncomeCategories(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'incomeCategories')
+    );
+
     const incQuery = query(
       collection(db, 'societyIncomes'),
       where('fyMonthIndex', '>=', 1),
@@ -223,6 +241,7 @@ function SocietyLedgerApp() {
       unsubFy();
       unsubExp();
       unsubCat();
+      unsubIncCat();
       unsubInc();
     };
   }, [authReady, uid, isAuthorized]);
@@ -591,6 +610,7 @@ function SocietyLedgerApp() {
               incomes={activeFyIncomes}
               allFyIncomes={allIncomes}
               expenseCategories={expenseCategories}
+              incomeCategories={incomeCategories}
               isAdminView={isAdminView}
               isActualAdmin={isActualAdmin}
               canAddExpense={canAddExpense}
@@ -641,10 +661,15 @@ function SocietyLedgerApp() {
             <IncomeLedgerView
               activeFy={activeFy}
               incomes={activeFyIncomes}
+              incomeCategories={incomeCategories}
               isAdminView={isAdminView}
               currentUid={user.uid}
               externalModalOpen={openIncomeModal}
               onCloseExternalModal={() => setOpenIncomeModal(false)}
+              onManageCategories={() => {
+                setAdminTab('incomeCategories');
+                setActiveView('admin');
+              }}
               onNotify={notify}
             />
           )}
@@ -658,7 +683,9 @@ function SocietyLedgerApp() {
               financialYears={financialYears}
               memberInvites={memberInvites}
               expenseCategories={expenseCategories}
+              incomeCategories={incomeCategories}
               allExpenses={allExpenses}
+              allIncomes={allIncomes}
               onSelectFy={(fyId) => {
                 setActiveFyId(fyId);
                 setExpenseMonthFilter('all');

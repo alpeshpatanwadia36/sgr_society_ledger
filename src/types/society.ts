@@ -7,7 +7,7 @@ export type DueType = 'maintenance' | 'special_levy';
 export type PaymentMode = 'UPI' | 'NEFT' | 'Cheque' | 'Cash';
 export type ExpensePaymentMode = 'UPI' | 'NEFT' | 'Cheque' | 'Cash' | 'Card';
 export type IncomeCreditMode = 'Bank Credit' | 'NEFT' | 'UPI' | 'Cheque' | 'Cash';
-export type SocietyIncomeSource = 'FD' | 'Annual Maintenance' | 'Other Income';
+export type SocietyIncomeSource = string;
 export type FyQuarter = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
 export type ExpenseCategory = string;
@@ -59,11 +59,17 @@ export const INCOME_CREDIT_MODES: readonly IncomeCreditMode[] = [
   'Cash',
 ] as const;
 
-export const SOCIETY_INCOME_SOURCES: readonly SocietyIncomeSource[] = [
+export const SOCIETY_INCOME_SOURCES: readonly string[] = [
   'FD',
   'Annual Maintenance',
   'Other Income',
 ] as const;
+
+export const INCOME_SOURCE_COLORS: Record<string, string> = {
+  FD: '#047857',
+  'Annual Maintenance': '#0369a1',
+  'Other Income': '#b45309',
+};
 
 export const CATEGORY_COLORS: Record<string, string> = {
   Security: '#047857',
@@ -78,6 +84,16 @@ export const CATEGORY_COLORS: Record<string, string> = {
 };
 
 export interface ExpenseCategoryItem {
+  categoryId: string;
+  name: string;
+  color: string;
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface IncomeCategoryItem {
   categoryId: string;
   name: string;
   color: string;
@@ -103,6 +119,26 @@ export function getCategoryColor(
   let hash = 0;
   for (let i = 0; i < categoryName.length; i += 1) {
     hash = (hash * 31 + categoryName.charCodeAt(i)) >>> 0;
+  }
+  return CATEGORY_COLOR_SWATCHES[hash % CATEGORY_COLOR_SWATCHES.length];
+}
+
+export function getIncomeCategoryColor(
+  sourceName: string,
+  customCategories?: IncomeCategoryItem[]
+): string {
+  if (customCategories && customCategories.length > 0) {
+    const match = customCategories.find(
+      (c) => c.name.trim().toLowerCase() === sourceName.trim().toLowerCase()
+    );
+    if (match?.color) return match.color;
+  }
+  if (INCOME_SOURCE_COLORS[sourceName]) {
+    return INCOME_SOURCE_COLORS[sourceName];
+  }
+  let hash = 0;
+  for (let i = 0; i < sourceName.length; i += 1) {
+    hash = (hash * 31 + sourceName.charCodeAt(i)) >>> 0;
   }
   return CATEGORY_COLOR_SWATCHES[hash % CATEGORY_COLOR_SWATCHES.length];
 }

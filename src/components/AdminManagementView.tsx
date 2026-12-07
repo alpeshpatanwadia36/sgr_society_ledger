@@ -4,6 +4,7 @@ import {
   CalendarRange,
   CheckCircle2,
   Edit3,
+  Landmark,
   Lock,
   MailPlus,
   Plus,
@@ -16,11 +17,15 @@ import {
   CATEGORY_COLOR_SWATCHES,
   CATEGORY_COLORS,
   EXPENSE_CATEGORIES,
+  INCOME_SOURCE_COLORS,
   SCHEMA_LIMITS,
+  SOCIETY_INCOME_SOURCES,
   type ExpenseCategoryItem,
   type FinancialYear,
+  type IncomeCategoryItem,
   type MemberInvite,
   type SocietyExpense,
+  type SocietyIncome,
   type UserRole,
 } from '../types/society';
 import {
@@ -31,16 +36,18 @@ import {
 import {
   createFinancialYear,
   deleteExpenseCategory,
+  deleteIncomeCategory,
   deleteMemberInvite,
   normalizeEmail,
   saveExpenseCategory,
+  saveIncomeCategory,
   saveMemberInvite,
   setMemberInviteStatus,
   updateFinancialYear,
   updateMemberInviteRole,
 } from '../services/societyService';
 
-export type AdminSetupTab = 'members' | 'fy' | 'categories';
+export type AdminSetupTab = 'members' | 'fy' | 'categories' | 'incomeCategories';
 
 interface AdminManagementViewProps {
   currentUid: string;
@@ -50,7 +57,9 @@ interface AdminManagementViewProps {
   financialYears: FinancialYear[];
   memberInvites: MemberInvite[];
   expenseCategories: ExpenseCategoryItem[];
+  incomeCategories: IncomeCategoryItem[];
   allExpenses: SocietyExpense[];
+  allIncomes: SocietyIncome[];
   onSelectFy: (fyId: string) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -63,7 +72,9 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
   financialYears,
   memberInvites,
   expenseCategories,
+  incomeCategories,
   allExpenses,
+  allIncomes,
   onSelectFy,
   onNotify,
 }) => {
@@ -91,6 +102,13 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
   const [savingCategory, setSavingCategory] = useState(false);
   const [addingDefaults, setAddingDefaults] = useState(false);
 
+  // Income Source Category Form
+  const [editingIncomeCat, setEditingIncomeCat] = useState<IncomeCategoryItem | null>(null);
+  const [incomeCatName, setIncomeCatName] = useState('');
+  const [incomeCatColor, setIncomeCatColor] = useState<string>(CATEGORY_COLOR_SWATCHES[0]);
+  const [savingIncomeCat, setSavingIncomeCat] = useState(false);
+  const [addingDefaultIncomeCats, setAddingDefaultIncomeCats] = useState(false);
+
   const categoryUsageCount = useMemo(() => {
     const map = new Map<string, number>();
     for (const exp of allExpenses) {
@@ -98,6 +116,14 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
     }
     return map;
   }, [allExpenses]);
+
+  const incomeCategoryUsageCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const inc of allIncomes) {
+      map.set(inc.source, (map.get(inc.source) ?? 0) + 1);
+    }
+    return map;
+  }, [allIncomes]);
 
   const resetCategoryForm = () => {
     setEditingCategory(null);
@@ -219,6 +245,135 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Unable to add categories.');
     } finally {
       setAddingDefaults(false);
+    }
+  };
+
+  // Income Source Category Handlers
+  const resetIncomeCategoryForm = () => {
+    setEditingIncomeCat(null);
+    setIncomeCatName('');
+    setIncomeCatColor(
+      CATEGORY_COLOR_SWATCHES[incomeCategories.length % CATEGORY_COLOR_SWATCHES.length]
+    );
+  };
+
+  const handleEditIncomeCategoryClick = (cat: IncomeCategoryItem) => {
+    setEditingIncomeCat(cat);
+    setIncomeCatName(cat.name);
+    setIncomeCatColor(cat.color);
+  };
+
+  const handleSaveIncomeCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = incomeCatName.trim();
+    if (trimmed.length < SCHEMA_LIMITS.categoryNameMin) {
+      onNotify('error', 'Income source name must be at least 2 characters.');
+      return;
+    }
+
+    const duplicate = incomeCategories.find(
+      (c) =>
+        c.name.trim().toLowerCase() === trimmed.toLowerCase() &&
+        c.categoryId !== editingIncomeCat?.categoryId
+    );
+    if (duplicate) {
+      onNotify('error', `An income source named "${duplicate.name}" already exists.`);
+      return;
+    }
+
+    setSavingIncomeCat(true);
+    try {
+      const result = await saveIncomeCategory({
+        categoryId: editingIncomeCat?.categoryId,
+        name: trimmed,
+        color: incomeCatColor,
+        isActive: editingIncomeCat ? editingIncomeCat.isActive : true,
+        createdBy: currentUid,
+        previousName: editingIncomeCat?.name,
+      });
+
+      if (editingIncomeCat) {
+        onNotify(
+          'success',
+          result.incomesSynced > 0
+            ? `Updated "${trimmed}" and synced ${result.incomesSynced} existing income entries.`
+            : `Updated income source category "${trimmed}".`
+        );
+      } else {
+        onNotify('success', `Added income source category "${trimmed}".`);
+      }
+      resetIncomeCategoryForm();
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Unable to save income source category.'
+      );
+    } finally {
+      setSavingIncomeCat(false);
+    }
+  };
+
+  const handleToggleIncomeCategoryActive = async (cat: IncomeCategoryItem) => {
+    try {
+      await saveIncomeCategory({
+        categoryId: cat.categoryId,
+        name: cat.name,
+        color: cat.color,
+        isActive: !cat.isActive,
+        createdBy: currentUid,
+      });
+      onNotify(
+        'success',
+        cat.isActive
+          ? `Archived "${cat.name}" (hidden from new income entries; historical records preserved).`
+          : `Activated "${cat.name}" for new society income entries.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to update income source status.');
+    }
+  };
+
+  const handleDeleteIncomeCategory = async (cat: IncomeCategoryItem) => {
+    try {
+      await deleteIncomeCategory(cat.categoryId);
+      if (editingIncomeCat?.categoryId === cat.categoryId) {
+        resetIncomeCategoryForm();
+      }
+      onNotify('success', `Deleted income source "${cat.name}".`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to delete income source.');
+    }
+  };
+
+  const handleLoadDefaultIncomeCategories = async () => {
+    setAddingDefaultIncomeCats(true);
+    try {
+      const existingNames = new Set(
+        incomeCategories.map((c) => c.name.trim().toLowerCase())
+      );
+      let added = 0;
+      for (const name of SOCIETY_INCOME_SOURCES) {
+        if (existingNames.has(name.toLowerCase())) continue;
+        await saveIncomeCategory({
+          name,
+          color:
+            INCOME_SOURCE_COLORS[name] ??
+            CATEGORY_COLOR_SWATCHES[added % CATEGORY_COLOR_SWATCHES.length],
+          isActive: true,
+          createdBy: currentUid,
+        });
+        added += 1;
+      }
+      onNotify(
+        'success',
+        added > 0
+          ? `Added ${added} standard society income sources.`
+          : 'All standard income sources are already configured.'
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to add income sources.');
+    } finally {
+      setAddingDefaultIncomeCats(false);
     }
   };
 
@@ -372,6 +527,18 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
         >
           <Tag className="w-3.5 h-3.5" />
           Expense Categories ({expenseCategories.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('incomeCategories')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            tab === 'incomeCategories'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Landmark className="w-3.5 h-3.5" />
+          Income Sources ({incomeCategories.length})
         </button>
       </div>
 
@@ -912,6 +1079,197 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
                           type="button"
                           onClick={() => handleDeleteCategory(cat)}
                           title="Delete category"
+                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: INCOME SOURCE CATEGORIES */}
+      {tab === 'incomeCategories' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6">
+            <h2 className="text-base font-semibold text-slate-900">
+              {editingIncomeCat ? 'Edit Income Source Category' : 'Add Income Source Category'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+              Manage society income sources such as FD, Annual Maintenance, Parking Fees, Hall Booking,
+              or Transfer Fees. Renaming a source automatically updates existing income entries.
+            </p>
+
+            <form onSubmit={handleSaveIncomeCategory} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Income Source Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={SCHEMA_LIMITS.categoryNameMin}
+                  maxLength={SCHEMA_LIMITS.categoryNameMax}
+                  value={incomeCatName}
+                  onChange={(e) => setIncomeCatName(e.target.value)}
+                  placeholder="e.g., FD, Annual Maintenance, Parking Fees"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-2">
+                  Report Chart Color
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {CATEGORY_COLOR_SWATCHES.map((swatch) => {
+                    const selected = incomeCatColor.toLowerCase() === swatch.toLowerCase();
+                    return (
+                      <button
+                        key={swatch}
+                        type="button"
+                        aria-label={`Select color ${swatch}`}
+                        onClick={() => setIncomeCatColor(swatch)}
+                        className={`w-7 h-7 rounded-md transition-transform cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-offset-2 ring-slate-900 scale-105'
+                            : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: swatch }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                {editingIncomeCat && (
+                  <button
+                    type="button"
+                    onClick={resetIncomeCategoryForm}
+                    className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingIncomeCat}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {savingIncomeCat
+                    ? 'Saving...'
+                    : editingIncomeCat
+                      ? 'Save Source'
+                      : 'Add Income Source'}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Configured Income Source Categories ({incomeCategories.length})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Active income sources appear in the Record Income form, filter bar, and dashboard reports.
+                </p>
+              </div>
+              {SOCIETY_INCOME_SOURCES.some(
+                (std) =>
+                  !incomeCategories.some(
+                    (c) => c.name.trim().toLowerCase() === std.toLowerCase()
+                  )
+              ) && (
+                <button
+                  type="button"
+                  disabled={addingDefaultIncomeCats}
+                  onClick={handleLoadDefaultIncomeCategories}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {addingDefaultIncomeCats ? 'Adding...' : 'Add Standard Sources'}
+                </button>
+              )}
+            </div>
+
+            {incomeCategories.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500 space-y-2">
+                <p>
+                  No custom income sources configured yet (currently using FD, Annual Maintenance,
+                  and Other Income as defaults). Add custom sources on the left, or load the 3
+                  standard sources above so you can edit or delete them anytime.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {incomeCategories.map((cat) => {
+                  const count = incomeCategoryUsageCount.get(cat.name) ?? 0;
+                  return (
+                    <div
+                      key={cat.categoryId}
+                      className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: cat.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 truncate">
+                            {cat.name}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            <span className="font-mono tabular-nums">
+                              {count} {count === 1 ? 'entry' : 'entries'}
+                            </span>
+                            <span aria-hidden="true" className="mx-1.5 text-slate-300">
+                              ·
+                            </span>
+                            <span
+                              className={
+                                cat.isActive ? 'text-emerald-700 font-medium' : 'text-slate-400'
+                              }
+                            >
+                              {cat.isActive ? 'Active' : 'Archived'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditIncomeCategoryClick(cat)}
+                          title="Edit income source"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleIncomeCategoryActive(cat)}
+                          className={`px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                            cat.isActive
+                              ? 'text-amber-700 hover:bg-amber-50'
+                              : 'text-emerald-700 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {cat.isActive ? 'Archive' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteIncomeCategory(cat)}
+                          title="Delete income source"
                           className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

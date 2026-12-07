@@ -22,10 +22,12 @@ import {
 } from 'lucide-react';
 import {
   getCategoryColor,
+  getIncomeCategoryColor,
   SOCIETY_INCOME_SOURCES,
   type ExpenseCategory,
   type ExpenseCategoryItem,
   type FinancialYear,
+  type IncomeCategoryItem,
   type SocietyExpense,
   type SocietyIncome,
 } from '../types/society';
@@ -45,6 +47,7 @@ interface DashboardOverviewProps {
   incomes: SocietyIncome[];
   allFyIncomes: SocietyIncome[];
   expenseCategories: ExpenseCategoryItem[];
+  incomeCategories: IncomeCategoryItem[];
   isAdminView: boolean;
   isActualAdmin: boolean;
   canAddExpense: boolean;
@@ -61,12 +64,6 @@ interface DashboardOverviewProps {
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
-const INCOME_SOURCE_COLORS: Record<string, string> = {
-  FD: '#047857',
-  'Annual Maintenance': '#0369a1',
-  'Other Income': '#b45309',
-};
-
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   activeFy,
   allFinancialYears,
@@ -75,6 +72,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   incomes,
   allFyIncomes,
   expenseCategories,
+  incomeCategories,
   isAdminView: _isAdminView,
   isActualAdmin,
   canAddExpense,
@@ -166,12 +164,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   // Society Income by Category (Active FY)
   const incomeCategoryBreakdown = useMemo(() => {
     const map = new Map<string, { amount: number; count: number }>();
-    for (const src of SOCIETY_INCOME_SOURCES) {
+    const activeConfigured =
+      incomeCategories.length > 0
+        ? incomeCategories.filter((c) => c.isActive).map((c) => c.name)
+        : [...SOCIETY_INCOME_SOURCES];
+    for (const src of activeConfigured) {
       map.set(src, { amount: 0, count: 0 });
     }
     for (const inc of incomes) {
-      const prev = map.get(inc.source) ?? { amount: 0, count: 0 };
-      map.set(inc.source, { amount: prev.amount + inc.netAmount, count: prev.count + 1 });
+      const key = inc.source === 'FD Interest' ? 'FD' : inc.source;
+      const prev = map.get(key) ?? { amount: 0, count: 0 };
+      map.set(key, { amount: prev.amount + inc.netAmount, count: prev.count + 1 });
     }
     return Array.from(map.entries())
       .map(([source, stats]) => ({
@@ -179,15 +182,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         amount: stats.amount,
         count: stats.count,
         share: totalSocietyIncome > 0 ? (stats.amount / totalSocietyIncome) * 100 : 0,
-        color: INCOME_SOURCE_COLORS[source] ?? '#475569',
+        color: getIncomeCategoryColor(source, incomeCategories),
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [incomes, totalSocietyIncome]);
+  }, [incomes, totalSocietyIncome, incomeCategories]);
 
   // Multi-FY Society Income by Category (when viewing All FYs)
   const multiFyIncomeMatrix = useMemo(() => {
-    const sources = new Set<string>(SOCIETY_INCOME_SOURCES);
-    for (const inc of allFyIncomes) sources.add(inc.source);
+    const activeConfigured =
+      incomeCategories.length > 0
+        ? incomeCategories.filter((c) => c.isActive).map((c) => c.name)
+        : [...SOCIETY_INCOME_SOURCES];
+    const sources = new Set<string>(activeConfigured);
+    for (const inc of allFyIncomes) {
+      sources.add(inc.source === 'FD Interest' ? 'FD' : inc.source);
+    }
     const fyTotals: Record<string, number> = {};
     for (const fy of sortedFinancialYears) fyTotals[fy.fyId] = 0;
 
@@ -197,7 +206,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       let rowTotal = 0;
       for (const fy of sortedFinancialYears) {
         const amt = allFyIncomes
-          .filter((i) => i.financialYearId === fy.fyId && i.source === source)
+          .filter(
+            (i) =>
+              i.financialYearId === fy.fyId &&
+              (i.source === source || (source === 'FD' && i.source === 'FD Interest'))
+          )
           .reduce((s, i) => s + i.netAmount, 0);
         byFy[fy.fyId] = amt;
         fyTotals[fy.fyId] += amt;
@@ -208,13 +221,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         source,
         byFy,
         total: rowTotal,
-        color: INCOME_SOURCE_COLORS[source] ?? '#475569',
+        color: getIncomeCategoryColor(source, incomeCategories),
       };
     });
 
     rows.sort((a, b) => b.total - a.total);
     return { rows, fyTotals, grandTotal };
-  }, [allFyIncomes, sortedFinancialYears]);
+  }, [allFyIncomes, sortedFinancialYears, incomeCategories]);
 
   // Multi-FY Society Expenses by Category (when viewing All FYs)
   const multiFyExpenseMatrix = useMemo(() => {
@@ -486,7 +499,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {formatINR(totalSocietyIncome)}
           </div>
           <div className="mt-2 text-xs text-slate-500">
-            <span className="font-mono tabular-nums">{incomes.length}</span> credits · FD, Maintenance &amp; Other
+            <span className="font-mono tabular-nums">{incomes.length}</span>{' '}
+            {incomes.length === 1 ? 'credit' : 'credits'} ·{' '}
+            {incomeCategoryBreakdown.filter((c) => c.count > 0).length} active{' '}
+            {incomeCategoryBreakdown.filter((c) => c.count > 0).length === 1
+              ? 'source'
+              : 'sources'}
           </div>
         </div>
 

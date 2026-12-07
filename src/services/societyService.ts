@@ -21,7 +21,6 @@ import {
 } from '../lib/firebase';
 import {
   SCHEMA_LIMITS,
-  SOCIETY_INCOME_SOURCES,
   type DueType,
   type ExpenseCategory,
   type ExpensePaymentMode,
@@ -853,6 +852,84 @@ export async function deleteExpenseCategory(categoryId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Admin-Managed Income Source Categories (/incomeCategories)
+// ---------------------------------------------------------------------------
+export async function saveIncomeCategory(input: {
+  categoryId?: string;
+  name: string;
+  color: string;
+  isActive: boolean;
+  createdBy: string;
+  previousName?: string;
+}): Promise<{ categoryId: string; incomesSynced: number }> {
+  const trimmedName = input.name.trim().slice(0, SCHEMA_LIMITS.categoryNameMax);
+  if (trimmedName.length < SCHEMA_LIMITS.categoryNameMin) {
+    throw new Error('Income source category name must be at least 2 characters long.');
+  }
+  const color = HEX_COLOR_PATTERN.test(input.color.trim()) ? input.color.trim() : '#047857';
+
+  const isUpdate = Boolean(input.categoryId);
+  const categoryId = input.categoryId ?? makeId('ICAT').slice(0, SCHEMA_LIMITS.categoryIdMax);
+  const path = `incomeCategories/${categoryId}`;
+
+  try {
+    let incomesSynced = 0;
+    if (isUpdate) {
+      await updateDoc(doc(db, 'incomeCategories', categoryId), {
+        name: trimmedName,
+        color,
+        isActive: Boolean(input.isActive),
+        updatedAt: serverTimestamp(),
+      });
+
+      // Keep existing society income records aligned if the admin renamed this source category
+      if (input.previousName && input.previousName.trim() !== trimmedName) {
+        const incSnap = await getDocs(
+          query(
+            collection(db, 'societyIncomes'),
+            where('source', '==', input.previousName.trim()),
+            limit(300)
+          )
+        );
+        if (!incSnap.empty) {
+          const batch = writeBatch(db);
+          incSnap.docs.forEach((docSnap) => {
+            batch.update(docSnap.ref, {
+              source: trimmedName,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+          incomesSynced = incSnap.size;
+        }
+      }
+    } else {
+      await setDoc(doc(db, 'incomeCategories', categoryId), {
+        categoryId,
+        name: trimmedName,
+        color,
+        isActive: Boolean(input.isActive),
+        createdBy: input.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { categoryId, incomesSynced };
+  } catch (error) {
+    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteIncomeCategory(categoryId: string): Promise<void> {
+  const path = `incomeCategories/${categoryId}`;
+  try {
+    await deleteDoc(doc(db, 'incomeCategories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Society FD Interest & Other Income Receipts (/societyIncomes)
 // ---------------------------------------------------------------------------
 export async function saveSocietyIncome(input: {
@@ -880,10 +957,10 @@ export async function saveSocietyIncome(input: {
   if (!monthInfo) {
     throw new Error('Invalid credit date format.');
   }
-  if (!SOCIETY_INCOME_SOURCES.includes(input.source)) {
-    throw new Error('Income source must be FD, Annual Maintenance, or Other Income.');
+  const trimmedSource = input.source.trim().slice(0, SCHEMA_LIMITS.categoryNameMax);
+  if (trimmedSource.length < SCHEMA_LIMITS.categoryNameMin) {
+    throw new Error('Select or enter a valid income source category (at least 2 characters).');
   }
-  const trimmedSource = input.source;
   const gross = Math.round(input.grossAmount * 100) / 100;
   const tds = Math.max(0, Math.round((Number.isFinite(input.tdsDeducted) ? input.tdsDeducted : 0) * 100) / 100);
   if (!Number.isFinite(gross) || gross <= 0) {

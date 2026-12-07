@@ -298,6 +298,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidIncomeCategory(data, docId) {
+      return data.keys().hasAll([
+          'categoryId', 'name', 'color', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'categoryId', 'name', 'color', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.categoryId) && data.categoryId == docId && data.categoryId.size() <= 64 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 48 &&
+        data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$') &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidSocietyIncome(data, docId) {
       return data.keys().hasAll([
           'incomeId', 'financialYearId', 'creditDate', 'fyMonthIndex', 'fyQuarter', 'monthLabel',
@@ -315,7 +331,7 @@ service cloud.firestore {
         data.fyMonthIndex is int && data.fyMonthIndex >= 1 && data.fyMonthIndex <= 12 &&
         data.fyQuarter in ['Q1', 'Q2', 'Q3', 'Q4'] &&
         data.monthLabel is string && data.monthLabel.size() >= 3 && data.monthLabel.size() <= 24 &&
-        data.source in ['FD', 'Annual Maintenance', 'Other Income'] &&
+        data.source is string && data.source.size() >= 2 && data.source.size() <= 48 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
         data.bankOrPayer is string && data.bankOrPayer.size() >= 1 && data.bankOrPayer.size() <= 100 &&
         data.fdAccountNo is string && data.fdAccountNo.size() <= 64 &&
@@ -612,6 +628,32 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser() && isValidId(categoryId) &&
         isValidExpenseCategory(incoming(), categoryId) &&
+        incoming().categoryId == existing().categoryId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'color', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(categoryId) && isAdmin();
+    }
+
+    // 9b. Admin-Managed Income Source Categories
+    match /incomeCategories/{categoryId} {
+      allow get: if isVerifiedUser() && isValidId(categoryId) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && existing().isActive in [true, false]);
+
+      allow create: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidIncomeCategory(incoming(), categoryId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidIncomeCategory(incoming(), categoryId) &&
         incoming().categoryId == existing().categoryId &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&

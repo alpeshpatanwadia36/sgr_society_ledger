@@ -743,9 +743,66 @@
         "updatedAt"
       ]
     },
+    "IncomeCategoryItem": {
+      "title": "IncomeCategoryItem",
+      "description": "Admin-managed custom income source category with chart color and active state.",
+      "type": "object",
+      "properties": {
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique income category document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Display name of the income source category."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Hex accent color used in dashboard lists and reports."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether this income source category is selectable for new income entries."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who created this income source category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "categoryId",
+        "name",
+        "color",
+        "isActive",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "SocietyIncome": {
       "title": "SocietyIncome",
-      "description": "Society account income strictly classified into FD, Annual Maintenance, or Other Income bound to an April–March financial year.",
+      "description": "Society account income classified by admin-managed income source category and bound to an April–March financial year.",
       "type": "object",
       "properties": {
         "incomeId": {
@@ -786,8 +843,9 @@
         },
         "source": {
           "type": "string",
-          "enum": ["FD", "Annual Maintenance", "Other Income"],
-          "description": "Society income source restricted strictly to FD, Annual Maintenance, or Other Income."
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Admin-managed society income source category name."
         },
         "title": {
           "type": "string",
@@ -972,6 +1030,10 @@
     "/expenseCategories/{categoryId}": {
       "schema": { "$ref": "#/entities/ExpenseCategoryItem" },
       "description": "Admin-managed custom expense categories for society ledger classification and reporting."
+    },
+    "/incomeCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/IncomeCategoryItem" },
+      "description": "Admin-managed custom income source categories for society income ledger classification and reporting."
     },
     "/societyIncomes/{incomeId}": {
       "schema": { "$ref": "#/entities/SocietyIncome" },

@@ -6,15 +6,19 @@ import {
   Landmark,
   Plus,
   Search,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  CATEGORY_COLOR_SWATCHES,
+  getIncomeCategoryColor,
   INCOME_CREDIT_MODES,
   SCHEMA_LIMITS,
   SOCIETY_INCOME_SOURCES,
   type FinancialYear,
   type FyQuarter,
+  type IncomeCategoryItem,
   type IncomeCreditMode,
   type SocietyIncome,
   type SocietyIncomeSource,
@@ -29,26 +33,31 @@ import {
 } from '../utils/financialYear';
 import {
   deleteSocietyIncome,
+  saveIncomeCategory,
   saveSocietyIncome,
 } from '../services/societyService';
 
 interface IncomeLedgerViewProps {
   activeFy: FinancialYear | null;
   incomes: SocietyIncome[];
+  incomeCategories: IncomeCategoryItem[];
   isAdminView: boolean;
   currentUid: string;
   externalModalOpen: boolean;
   onCloseExternalModal: () => void;
+  onManageCategories: () => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   activeFy,
   incomes,
+  incomeCategories,
   isAdminView,
   currentUid,
   externalModalOpen,
   onCloseExternalModal,
+  onManageCategories,
   onNotify,
 }) => {
   const [quarterFilter, setQuarterFilter] = useState<FyQuarter | 'all'>('all');
@@ -57,6 +66,11 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   const [editingIncome, setEditingIncome] = useState<SocietyIncome | null>(null);
   const [localModalOpen, setLocalModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Quick-add income source inside modal
+  const [showQuickSource, setShowQuickSource] = useState(false);
+  const [quickSourceName, setQuickSourceName] = useState('');
+  const [savingQuickSource, setSavingQuickSource] = useState(false);
 
   // Form state
   const [source, setSource] = useState<SocietyIncomeSource>('FD');
@@ -75,12 +89,45 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   const fyBounds = useMemo(() => getFyBounds(fyId), [fyId]);
   const quarters = useMemo(() => getFiscalQuartersForFy(fyId), [fyId]);
 
+  const getDisplaySource = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (trimmed === 'FD Interest') return 'FD';
+    return trimmed || 'Other Income';
+  };
+
+  // Active income sources for recording new income (falls back to standard defaults if none configured yet)
+  const formSources = useMemo(() => {
+    const activeCustom = incomeCategories.filter((c) => c.isActive).map((c) => c.name);
+    const base = incomeCategories.length > 0 ? activeCustom : [...SOCIETY_INCOME_SOURCES];
+    const set = new Set<string>(base);
+    if (editingIncome?.source) {
+      set.add(getDisplaySource(editingIncome.source));
+    }
+    if (source && !set.has(source) && incomeCategories.some((c) => c.name === source)) {
+      set.add(source);
+    }
+    return Array.from(set);
+  }, [incomeCategories, editingIncome, source]);
+
+  // Filter dropdown includes configured categories + any historical sources present on records
+  const filterSources = useMemo(() => {
+    const set = new Set<string>();
+    if (incomeCategories.length > 0) {
+      incomeCategories.forEach((c) => set.add(c.name));
+    } else {
+      SOCIETY_INCOME_SOURCES.forEach((s) => set.add(s));
+    }
+    incomes.forEach((i) => set.add(getDisplaySource(i.source)));
+    return Array.from(set);
+  }, [incomeCategories, incomes]);
+
+  const defaultSource = formSources[0] ?? 'FD';
+
   const isModalOpen = localModalOpen || externalModalOpen;
 
-  const normalizeIncomeSource = (raw: string): SocietyIncomeSource => {
-    if (raw === 'FD' || raw === 'FD Interest') return 'FD';
-    if (raw === 'Annual Maintenance') return 'Annual Maintenance';
-    return 'Other Income';
+  const isFdSource = (src: string) => {
+    const lower = src.trim().toLowerCase();
+    return lower === 'fd' || lower === 'fd interest' || lower.startsWith('fd ');
   };
 
   const openCreateModal = (presetQuarter?: {
@@ -89,7 +136,10 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
     creditDate: string;
   }) => {
     setEditingIncome(null);
-    setSource('FD');
+    setShowQuickSource(false);
+    setQuickSourceName('');
+    const fdPreferred = formSources.find((s) => isFdSource(s)) ?? defaultSource;
+    setSource(presetQuarter ? fdPreferred : defaultSource);
     setCreditDate(presetQuarter ? presetQuarter.creditDate : getDefaultDateForFy(fyId));
     setCreditMode('Bank Credit');
     setTitle(
@@ -106,7 +156,9 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
 
   const openEditModal = (inc: SocietyIncome) => {
     setEditingIncome(inc);
-    setSource(normalizeIncomeSource(inc.source));
+    setShowQuickSource(false);
+    setQuickSourceName('');
+    setSource(getDisplaySource(inc.source));
     setCreditDate(inc.creditDate);
     setCreditMode(inc.creditMode);
     setTitle(inc.title);
@@ -122,12 +174,54 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   const closeModal = () => {
     setLocalModalOpen(false);
     setEditingIncome(null);
+    setShowQuickSource(false);
+    setQuickSourceName('');
     onCloseExternalModal();
+  };
+
+  const handleQuickAddSource = async () => {
+    const trimmed = quickSourceName.trim();
+    if (trimmed.length < SCHEMA_LIMITS.categoryNameMin) {
+      onNotify('error', 'Income source name must be at least 2 characters.');
+      return;
+    }
+    const existing = incomeCategories.find(
+      (c) => c.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      setSource(existing.name);
+      setShowQuickSource(false);
+      setQuickSourceName('');
+      onNotify('info', `Selected existing income source "${existing.name}".`);
+      return;
+    }
+
+    setSavingQuickSource(true);
+    try {
+      const color =
+        CATEGORY_COLOR_SWATCHES[incomeCategories.length % CATEGORY_COLOR_SWATCHES.length];
+      await saveIncomeCategory({
+        name: trimmed,
+        color,
+        isActive: true,
+        createdBy: currentUid,
+      });
+      setSource(trimmed);
+      setShowQuickSource(false);
+      setQuickSourceName('');
+      onNotify('success', `Added income source "${trimmed}".`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to add income source.');
+    } finally {
+      setSavingQuickSource(false);
+    }
   };
 
   React.useEffect(() => {
     if (externalModalOpen && !editingIncome) {
-      setSource('FD');
+      setShowQuickSource(false);
+      setQuickSourceName('');
+      setSource(defaultSource);
       setCreditDate(getDefaultDateForFy(fyId));
       setCreditMode('Bank Credit');
       setTitle('');
@@ -138,7 +232,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
       setReferenceNo('');
       setNotes('');
     }
-  }, [externalModalOpen, editingIncome, fyId]);
+  }, [externalModalOpen, editingIncome, fyId, defaultSource]);
 
   // Summary metrics
   const totalNetIncome = useMemo(
@@ -147,7 +241,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   );
 
   const fdIncomes = useMemo(
-    () => incomes.filter((i) => normalizeIncomeSource(i.source) === 'FD'),
+    () => incomes.filter((i) => isFdSource(getDisplaySource(i.source))),
     [incomes]
   );
 
@@ -159,15 +253,18 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
   const totalAnnualMaintenanceNet = useMemo(
     () =>
       incomes
-        .filter((i) => normalizeIncomeSource(i.source) === 'Annual Maintenance')
+        .filter((i) => getDisplaySource(i.source).toLowerCase() === 'annual maintenance')
         .reduce((sum, i) => sum + i.netAmount, 0),
     [incomes]
   );
 
-  const totalOtherIncomeNet = useMemo(
+  const totalOtherSourcesNet = useMemo(
     () =>
       incomes
-        .filter((i) => normalizeIncomeSource(i.source) === 'Other Income')
+        .filter((i) => {
+          const src = getDisplaySource(i.source);
+          return !isFdSource(src) && src.toLowerCase() !== 'annual maintenance';
+        })
         .reduce((sum, i) => sum + i.netAmount, 0),
     [incomes]
   );
@@ -194,7 +291,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
     return incomes
       .filter((i) => {
         if (quarterFilter !== 'all' && i.fyQuarter !== quarterFilter) return false;
-        if (sourceFilter !== 'all' && normalizeIncomeSource(i.source) !== sourceFilter) {
+        if (sourceFilter !== 'all' && getDisplaySource(i.source) !== sourceFilter) {
           return false;
         }
         if (q) {
@@ -348,9 +445,9 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">Other Income</div>
+          <div className="text-xs font-medium text-slate-500">Other &amp; Custom Sources</div>
           <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
-            {formatINR(totalOtherIncomeNet, true)}
+            {formatINR(totalOtherSourcesNet, true)}
           </div>
           <div className="mt-2 text-xs text-slate-500">
             {totalTds > 0 ? (
@@ -361,7 +458,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
                 </span>
               </>
             ) : (
-              'Miscellaneous society inflows'
+              `${filterSources.length} configured income ${filterSources.length === 1 ? 'source' : 'sources'}`
             )}
           </div>
         </div>
@@ -484,7 +581,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
               className="px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:bg-white focus:border-emerald-700"
             >
               <option value="all">All Income Sources</option>
-              {SOCIETY_INCOME_SOURCES.map((src) => (
+              {filterSources.map((src) => (
                 <option key={src} value={src}>
                   {src}
                 </option>
@@ -492,7 +589,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
             </select>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="text-xs text-slate-500 hidden sm:block">
               Showing{' '}
               <span className="font-mono font-medium text-slate-800">
@@ -503,6 +600,17 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
                 {formatINR(filteredNetTotal, true)}
               </span>
             </div>
+
+            {isAdminView && (
+              <button
+                type="button"
+                onClick={onManageCategories}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                Manage Sources
+              </button>
+            )}
 
             <button
               type="button"
@@ -578,11 +686,20 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{inc.title}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        <span className="text-emerald-700 font-medium">
-                          {normalizeIncomeSource(inc.source)}
+                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                          <span
+                            className="w-2 h-2 rounded-xs shrink-0"
+                            style={{
+                              backgroundColor: getIncomeCategoryColor(
+                                getDisplaySource(inc.source),
+                                incomeCategories
+                              ),
+                            }}
+                          />
+                          {getDisplaySource(inc.source)}
                         </span>
-                        <span aria-hidden="true" className="mx-1.5 text-slate-300">
+                        <span aria-hidden="true" className="text-slate-300">
                           ·
                         </span>
                         <span>{inc.creditMode}</span>
@@ -678,20 +795,57 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
             <form onSubmit={handleSave} className="mt-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Income Source
-                  </label>
-                  <select
-                    value={source}
-                    onChange={(e) => setSource(e.target.value as SocietyIncomeSource)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
-                  >
-                    {SOCIETY_INCOME_SOURCES.map((src) => (
-                      <option key={src} value={src}>
-                        {src}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Income Source
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickSource((prev) => !prev)}
+                      className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                    >
+                      {showQuickSource ? 'Cancel' : '+ New Source'}
+                    </button>
+                  </div>
+                  {showQuickSource ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        minLength={SCHEMA_LIMITS.categoryNameMin}
+                        maxLength={SCHEMA_LIMITS.categoryNameMax}
+                        value={quickSourceName}
+                        onChange={(e) => setQuickSourceName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleQuickAddSource();
+                          }
+                        }}
+                        placeholder="e.g., Parking Fees"
+                        className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-white border border-emerald-600 rounded-lg focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingQuickSource}
+                        onClick={handleQuickAddSource}
+                        className="px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg shrink-0 cursor-pointer"
+                      >
+                        {savingQuickSource ? '...' : 'Add'}
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={source}
+                      onChange={(e) => setSource(e.target.value as SocietyIncomeSource)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+                    >
+                      {formSources.map((src) => (
+                        <option key={src} value={src}>
+                          {src}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -711,7 +865,7 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
                 </div>
               </div>
 
-              {source === 'FD' && (
+              {isFdSource(source) && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-2">
                     <CalendarRange className="w-3.5 h-3.5 text-emerald-700" />
@@ -810,11 +964,11 @@ export const IncomeLedgerView: React.FC<IncomeLedgerViewProps> = ({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder={
-                    source === 'FD'
+                    isFdSource(source)
                       ? 'e.g., Q1 Quarterly FD Interest — Corpus Fund FD'
-                      : source === 'Annual Maintenance'
+                      : source.toLowerCase() === 'annual maintenance'
                         ? 'e.g., Annual Maintenance Collection Deposit'
-                        : 'e.g., Other Society Income Credit'
+                        : `e.g., ${source} Credit`
                   }
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
                 />
