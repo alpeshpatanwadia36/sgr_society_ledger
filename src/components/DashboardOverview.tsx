@@ -9,7 +9,17 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, CalendarRange, Landmark, Plus, Receipt } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Building2,
+  CalendarRange,
+  FileDown,
+  Landmark,
+  Maximize2,
+  Minimize2,
+  Plus,
+  Receipt,
+} from 'lucide-react';
 import {
   getCategoryColor,
   SOCIETY_INCOME_SOURCES,
@@ -21,9 +31,11 @@ import {
 } from '../types/society';
 import {
   formatCompactINR,
+  formatDisplayDate,
   formatINR,
   getFiscalMonthsForFy,
 } from '../utils/financialYear';
+import { exportDashboardPdf } from '../utils/exportDashboardPdf';
 
 interface DashboardOverviewProps {
   activeFy: FinancialYear | null;
@@ -36,12 +48,17 @@ interface DashboardOverviewProps {
   isAdminView: boolean;
   isActualAdmin: boolean;
   canAddExpense: boolean;
+  canViewLedgers: boolean;
+  isFullScreen: boolean;
   loading: boolean;
+  onToggleFullScreen: () => void;
+  onSelectFy: (fyId: string) => void;
   onNavigateAdmin: () => void;
   onOpenNewExpense: () => void;
   onDrilldownMonth: (fyMonthIndex: number) => void;
   onNavigateIncome: () => void;
   onNavigateExpenses: () => void;
+  onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 const INCOME_SOURCE_COLORS: Record<string, string> = {
@@ -53,37 +70,44 @@ const INCOME_SOURCE_COLORS: Record<string, string> = {
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   activeFy,
   allFinancialYears,
-  expenses,
-  allFyExpenses,
+  expenses: rawExpenses,
+  allFyExpenses: rawAllFyExpenses,
   incomes,
   allFyIncomes,
   expenseCategories,
   isAdminView: _isAdminView,
   isActualAdmin,
   canAddExpense,
+  canViewLedgers,
+  isFullScreen,
   loading,
+  onToggleFullScreen,
+  onSelectFy,
   onNavigateAdmin,
   onOpenNewExpense,
   onDrilldownMonth,
   onNavigateIncome,
   onNavigateExpenses,
+  onNotify,
 }) => {
   const [incomeListScope, setIncomeListScope] = useState<'active' | 'all'>('active');
   const [expenseListScope, setExpenseListScope] = useState<'active' | 'all'>('active');
+  const [exportingPdf, setExportingPdf] = useState(false);
   const fyId = activeFy?.fyId ?? 'FY2026-27';
   const fiscalMonths = useMemo(() => getFiscalMonthsForFy(fyId), [fyId]);
+
+  // Struck-out entries are recorded for ledger reference only and never counted as expenses
+  const expenses = useMemo(() => rawExpenses.filter((e) => !e.isExcluded), [rawExpenses]);
+  const allFyExpenses = useMemo(
+    () => rawAllFyExpenses.filter((e) => !e.isExcluded),
+    [rawAllFyExpenses]
+  );
 
   const totalSpent = useMemo(
     () => expenses.reduce((sum, e) => sum + e.amount, 0),
     [expenses]
   );
 
-  const activeMonthsCount = useMemo(() => {
-    const monthsWithSpend = new Set(expenses.map((e) => e.fyMonthIndex));
-    return Math.max(monthsWithSpend.size, 1);
-  }, [expenses]);
-
-  const monthlyAvgSpend = totalSpent / activeMonthsCount;
   const annualBudget = activeFy?.annualBudget ?? 0;
   const monthlyBudgetTarget = annualBudget > 0 ? Math.round(annualBudget / 12) : 0;
   const budgetUtilization = annualBudget > 0 ? Math.round((totalSpent / annualBudget) * 100) : 0;
@@ -227,8 +251,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   if (loading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
             <div key={i} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
           ))}
         </div>
@@ -269,10 +293,155 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     );
   }
 
+  const handleExportSinglePdf = () => {
+    if (!activeFy) return;
+    setExportingPdf(true);
+    try {
+      const fileName = exportDashboardPdf({
+        activeFy,
+        sortedFinancialYears,
+        totalSpent,
+        expenseCount: expenses.length,
+        annualBudget,
+        budgetUtilization,
+        monthlyBudgetTarget,
+        totalSocietyIncome,
+        incomeCount: incomes.length,
+        netCashflow,
+        incomeScope: incomeListScope,
+        expenseScope: expenseListScope,
+        incomeRows: incomeCategoryBreakdown.map((item) => ({
+          label: item.source,
+          count: item.count,
+          share: item.share,
+          amount: item.amount,
+          color: item.color,
+        })),
+        expenseRows: categoryBreakdown.map((item) => ({
+          label: item.category,
+          count: item.count,
+          share: item.share,
+          amount: item.amount,
+          color: item.color,
+        })),
+        multiFyIncome: {
+          rows: multiFyIncomeMatrix.rows.map((r) => ({
+            label: r.source,
+            byFy: r.byFy,
+            total: r.total,
+            color: r.color,
+          })),
+          fyTotals: multiFyIncomeMatrix.fyTotals,
+          grandTotal: multiFyIncomeMatrix.grandTotal,
+        },
+        multiFyExpense: {
+          rows: multiFyExpenseMatrix.rows.map((r) => ({
+            label: r.category,
+            byFy: r.byFy,
+            total: r.total,
+            color: r.color,
+          })),
+          fyTotals: multiFyExpenseMatrix.fyTotals,
+          grandTotal: multiFyExpenseMatrix.grandTotal,
+        },
+        monthlyChartData: monthlyChartData.map((m) => ({
+          month: m.month,
+          fullLabel: m.fullLabel,
+          expense: m.expense,
+        })),
+      });
+      onNotify('success', `Exported full dashboard to ${fileName}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to export dashboard PDF.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      {/* Top 4-KPI Ledger Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Dashboard Quick Action Bar: Full Screen Data View + One-Click Single-Page PDF Export */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          {isFullScreen && (
+            <div className="flex items-center gap-2 pr-3 border-r border-slate-200">
+              <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span className="text-sm font-bold text-slate-900 whitespace-nowrap">
+                Shyam Gopika Residency
+              </span>
+            </div>
+          )}
+
+          {isFullScreen && allFinancialYears.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Select Financial Year"
+                value={activeFy?.fyId ?? ''}
+                onChange={(e) => onSelectFy(e.target.value)}
+                className="px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-emerald-700"
+              >
+                {allFinancialYears.map((fy) => (
+                  <option key={fy.fyId} value={fy.fyId}>
+                    {fy.label} {fy.status === 'closed' ? '(Closed)' : ''}
+                  </option>
+                ))}
+              </select>
+              {activeFy && (
+                <span className="text-xs font-mono text-slate-500 hidden sm:inline">
+                  {formatDisplayDate(activeFy.startDate)} – {formatDisplayDate(activeFy.endDate)}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs text-slate-600 truncate">
+              <span className="font-semibold text-slate-900">{activeFy?.label}</span>
+              {activeFy && (
+                <>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-300">
+                    ·
+                  </span>
+                  <span className="font-mono text-slate-500">
+                    {formatDisplayDate(activeFy.startDate)} – {formatDisplayDate(activeFy.endDate)}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleFullScreen}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {isFullScreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                Exit Full Screen
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                Full Screen
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportSinglePdf}
+            disabled={!activeFy || exportingPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            {exportingPdf ? 'Exporting...' : 'Export PDF'}
+          </button>
+        </div>
+      </div>
+
+      {/* Top 3-KPI Ledger Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs font-medium text-slate-500">
             Total Expenses · {activeFy?.label}
@@ -298,33 +467,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">
-            Monthly Avg Spend (Apr–Mar)
-          </div>
-          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
-            {formatINR(monthlyAvgSpend)}
-          </div>
-          <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
-            <span>Target</span>
-            <span className="font-mono tabular-nums text-slate-700">
-              {monthlyBudgetTarget > 0 ? `${formatINR(monthlyBudgetTarget)}/mo` : '—'}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Society Income · {activeFy?.label}
             </span>
-            <button
-              type="button"
-              onClick={onNavigateIncome}
-              className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
-            >
-              Ledger
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+            {canViewLedgers && (
+              <button
+                type="button"
+                onClick={onNavigateIncome}
+                className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
+              >
+                Ledger
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-emerald-700">
             {formatINR(totalSocietyIncome)}
@@ -392,14 +548,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={onNavigateIncome}
-                className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
-              >
-                Ledger
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
+              {canViewLedgers && (
+                <button
+                  type="button"
+                  onClick={onNavigateIncome}
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
+                >
+                  Ledger
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -563,14 +721,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={onNavigateExpenses}
-                className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
-              >
-                Ledger
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
+              {canViewLedgers && (
+                <button
+                  type="button"
+                  onClick={onNavigateExpenses}
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
+                >
+                  Ledger
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -715,7 +875,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               Monthly Society Expenses · {activeFy?.label}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              1 April {activeFy?.startDate.slice(0, 4)} to 31 March {activeFy?.endDate.slice(0, 4)} · Click any month bar to inspect itemized expenses
+              1 April {activeFy?.startDate.slice(0, 4)} to 31 March {activeFy?.endDate.slice(0, 4)}
+              {canViewLedgers ? ' · Click any month bar to inspect itemized expenses' : ''}
             </p>
           </div>
           {canAddExpense && (
@@ -782,14 +943,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 fill="#047857"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={36}
-                className="cursor-pointer"
-                onClick={(entry) => {
-                  const idx = (entry?.payload as { fyMonthIndex?: number } | undefined)
-                    ?.fyMonthIndex;
-                  if (typeof idx === 'number') {
-                    onDrilldownMonth(idx);
-                  }
-                }}
+                className={canViewLedgers ? 'cursor-pointer' : undefined}
+                onClick={
+                  canViewLedgers
+                    ? (entry) => {
+                        const idx = (entry?.payload as { fyMonthIndex?: number } | undefined)
+                          ?.fyMonthIndex;
+                        if (typeof idx === 'number') {
+                          onDrilldownMonth(idx);
+                        }
+                      }
+                    : undefined
+                }
               />
             </ComposedChart>
           </ResponsiveContainer>

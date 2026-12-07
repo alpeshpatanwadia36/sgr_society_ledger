@@ -73,6 +73,7 @@ function SocietyLedgerApp() {
   const isTreasurer = resolvedRole === 'treasurer';
   const isAdminView = isActualAdmin && !previewMemberMode;
   const canAddExpense = isAdminView || (!previewMemberMode && isTreasurer);
+  const canViewLedgers = isAdminView || (!previewMemberMode && isTreasurer);
 
   // Navigation & Global FY State
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -81,9 +82,10 @@ function SocietyLedgerApp() {
   const [activeFyId, setActiveFyId] = useState<string>(getCurrentFyId());
   const [expenseMonthFilter, setExpenseMonthFilter] = useState<number | 'all'>('all');
 
-  // Top-bar quick actions
+  // Top-bar quick actions & Full-screen dashboard mode
   const [openExpenseModal, setOpenExpenseModal] = useState(false);
   const [openIncomeModal, setOpenIncomeModal] = useState(false);
+  const [isDashboardFullScreen, setIsDashboardFullScreen] = useState(false);
 
   // Firestore Collections State
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>([]);
@@ -246,12 +248,55 @@ function SocietyLedgerApp() {
     };
   }, [authReady, uid, isAuthorized, isActualAdmin]);
 
-  // Redirect away from admin tab if toggling Member Preview
+  // Redirect away from restricted tabs based on role or Member Preview toggle
   useEffect(() => {
     if (!isAdminView && activeView === 'admin') {
       setActiveView('overview');
+    } else if (!canViewLedgers && (activeView === 'expenses' || activeView === 'income')) {
+      setActiveView('overview');
     }
-  }, [isAdminView, activeView]);
+    if (activeView !== 'overview' && isDashboardFullScreen) {
+      setIsDashboardFullScreen(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  }, [isAdminView, canViewLedgers, activeView, isDashboardFullScreen]);
+
+  // Allow Escape key or native fullscreen exit to restore normal layout
+  useEffect(() => {
+    if (!isDashboardFullScreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsDashboardFullScreen(false);
+      }
+    };
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setIsDashboardFullScreen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [isDashboardFullScreen]);
+
+  const handleToggleDashboardFullScreen = useCallback(() => {
+    setIsDashboardFullScreen((prev) => {
+      const next = !prev;
+      if (next) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      return next;
+    });
+  }, []);
 
   const activeFy = useMemo(
     () => financialYears.find((f) => f.fyId === activeFyId) ?? null,
@@ -269,6 +314,7 @@ function SocietyLedgerApp() {
   );
 
   const handleDrilldownMonth = (fyMonthIndex: number) => {
+    if (!canViewLedgers) return;
     setExpenseMonthFilter(fyMonthIndex);
     setActiveView('expenses');
   };
@@ -294,15 +340,20 @@ function SocietyLedgerApp() {
     id: AppView;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    requiresLedgerAccess?: boolean;
     adminOnly?: boolean;
   }[] = [
     { id: 'overview', label: 'Reports & Analytics', icon: BarChart3 },
-    { id: 'expenses', label: 'Expense Ledger', icon: Receipt },
-    { id: 'income', label: 'Society Income', icon: Landmark },
+    { id: 'expenses', label: 'Expense Ledger', icon: Receipt, requiresLedgerAccess: true },
+    { id: 'income', label: 'Society Income', icon: Landmark, requiresLedgerAccess: true },
     { id: 'admin', label: 'Society Setup', icon: Settings2, adminOnly: true },
   ];
 
-  const visibleNav = navItems.filter((item) => !item.adminOnly || isAdminView);
+  const visibleNav = navItems.filter((item) => {
+    if (item.adminOnly && !isAdminView) return false;
+    if (item.requiresLedgerAccess && !canViewLedgers) return false;
+    return true;
+  });
 
   const viewTitles: Record<AppView, string> = {
     overview: 'Reports & Analytics',
@@ -311,10 +362,12 @@ function SocietyLedgerApp() {
     admin: 'Society Setup & Authorized Access',
   };
 
+  const fullScreenActive = isDashboardFullScreen && activeView === 'overview';
+
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {/* Mobile Sidebar Backdrop */}
-      {mobileMenuOpen && (
+      {!fullScreenActive && mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
@@ -322,6 +375,7 @@ function SocietyLedgerApp() {
       )}
 
       {/* Left Sidebar Navigation (256px) */}
+      {!fullScreenActive && (
       <aside
         className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
@@ -461,10 +515,12 @@ function SocietyLedgerApp() {
           </div>
         </div>
       </aside>
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Breadcrumb Header */}
+        {!fullScreenActive && (
         <header className="no-print sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -518,9 +574,14 @@ function SocietyLedgerApp() {
             )}
           </div>
         </header>
+        )}
 
         {/* Main Scrollable Viewport */}
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main
+          className={`flex-1 w-full mx-auto ${
+            fullScreenActive ? 'p-4 sm:p-6 max-w-none' : 'p-4 sm:p-8 max-w-7xl'
+          }`}
+        >
           {activeView === 'overview' && (
             <DashboardOverview
               activeFy={activeFy}
@@ -533,7 +594,14 @@ function SocietyLedgerApp() {
               isAdminView={isAdminView}
               isActualAdmin={isActualAdmin}
               canAddExpense={canAddExpense}
+              canViewLedgers={canViewLedgers}
+              isFullScreen={fullScreenActive}
               loading={dataLoading}
+              onToggleFullScreen={handleToggleDashboardFullScreen}
+              onSelectFy={(fyId) => {
+                setActiveFyId(fyId);
+                setExpenseMonthFilter('all');
+              }}
               onNavigateAdmin={() => {
                 setAdminTab('fy');
                 setActiveView('admin');
@@ -545,10 +613,11 @@ function SocietyLedgerApp() {
               onDrilldownMonth={handleDrilldownMonth}
               onNavigateIncome={() => setActiveView('income')}
               onNavigateExpenses={() => setActiveView('expenses')}
+              onNotify={notify}
             />
           )}
 
-          {activeView === 'expenses' && (
+          {activeView === 'expenses' && canViewLedgers && (
             <ExpenseLedgerView
               activeFy={activeFy}
               expenses={activeFyExpenses}
@@ -568,7 +637,7 @@ function SocietyLedgerApp() {
             />
           )}
 
-          {activeView === 'income' && (
+          {activeView === 'income' && canViewLedgers && (
             <IncomeLedgerView
               activeFy={activeFy}
               incomes={activeFyIncomes}

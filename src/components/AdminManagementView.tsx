@@ -454,8 +454,8 @@ export const AdminManagementView: React.FC<AdminManagementViewProps> = ({
                   onChange={(e) => setInviteRole(e.target.value as UserRole)}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
                 >
-                  <option value="member">Society Member (View Only)</option>
-                  <option value="treasurer">Treasurer (View + Add Expenses Only)</option>
+                  <option value="member">Society Member (Dashboard Overview Only)</option>
+                  <option value="treasurer">Treasurer (View Ledgers + Add Expenses Only)</option>
                   <option value="admin">Society Admin (Full Access)</option>
                 </select>
               </div>

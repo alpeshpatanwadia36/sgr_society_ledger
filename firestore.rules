@@ -186,7 +186,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'expenseId', 'financialYearId', 'expenseDate', 'fyMonthIndex', 'monthLabel',
           'category', 'title', 'vendorName', 'amount', 'paymentMode',
-          'invoiceRef', 'notes', 'hasReceipt', 'createdBy', 'createdAt', 'updatedAt'
+          'invoiceRef', 'notes', 'hasReceipt', 'isExcluded', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.expenseId) && data.expenseId == docId &&
         isValidFyId(data.financialYearId) &&
@@ -201,6 +201,7 @@ service cloud.firestore {
         data.invoiceRef is string && data.invoiceRef.size() <= 64 &&
         data.notes is string && data.notes.size() <= 500 &&
         (!('hasReceipt' in data) || data.hasReceipt is bool) &&
+        (!('isExcluded' in data) || data.isExcluded is bool) &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -495,7 +496,7 @@ service cloud.firestore {
         isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'expenseDate', 'fyMonthIndex', 'monthLabel', 'category', 'title',
-          'vendorName', 'amount', 'paymentMode', 'invoiceRef', 'notes', 'hasReceipt', 'updatedAt'
+          'vendorName', 'amount', 'paymentMode', 'invoiceRef', 'notes', 'hasReceipt', 'isExcluded', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser() && isValidId(expenseId) && isAdmin();

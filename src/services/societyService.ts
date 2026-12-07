@@ -661,6 +661,7 @@ export async function saveSocietyExpense(input: {
   invoiceRef?: string;
   notes?: string;
   hasReceipt?: boolean;
+  isExcluded?: boolean;
   receiptAttachment?: ReceiptUploadPayload | null;
   removeReceipt?: boolean;
   createdBy: string;
@@ -705,6 +706,7 @@ export async function saveSocietyExpense(input: {
     invoiceRef: (input.invoiceRef ?? '').trim().slice(0, SCHEMA_LIMITS.invoiceRefMax),
     notes: (input.notes ?? '').trim().slice(0, SCHEMA_LIMITS.expenseNotesMax),
     hasReceipt: resolvedHasReceipt,
+    isExcluded: Boolean(input.isExcluded),
     updatedAt: serverTimestamp(),
   };
 
@@ -739,6 +741,21 @@ export async function saveSocietyExpense(input: {
     return expenseId;
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function toggleSocietyExpenseExcluded(
+  expenseId: string,
+  isExcluded: boolean
+): Promise<void> {
+  const path = `expenses/${expenseId}`;
+  try {
+    await updateDoc(doc(db, 'expenses', expenseId), {
+      isExcluded: Boolean(isExcluded),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

@@ -213,6 +213,7 @@ export interface SocietyExpense {
   invoiceRef: string;
   notes: string;
   hasReceipt?: boolean;
+  isExcluded?: boolean;
   createdBy: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;

@@ -6,7 +6,9 @@ import {
   Loader2,
   Plus,
   Receipt,
+  RotateCcw,
   Search,
+  Strikethrough,
   Tag,
   Trash2,
   Upload,
@@ -39,6 +41,7 @@ import {
   fetchExpenseReceipt,
   saveExpenseCategory,
   saveSocietyExpense,
+  toggleSocietyExpenseExcluded,
   type ReceiptUploadPayload,
 } from '../services/societyService';
 
@@ -76,6 +79,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   const [editingExpense, setEditingExpense] = useState<SocietyExpense | null>(null);
   const [localModalOpen, setLocalModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingStrikeId, setTogglingStrikeId] = useState<string | null>(null);
 
   // Quick-add category inside expense modal
   const [showQuickCategory, setShowQuickCategory] = useState(false);
@@ -88,6 +92,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<ExpensePaymentMode>('Cash');
+  const [isExcluded, setIsExcluded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Optional receipt upload states (inside modal)
@@ -158,6 +163,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
     setTitle('');
     setAmount('');
     setPaymentMode('Cash');
+    setIsExcluded(false);
     setShowQuickCategory(false);
     setQuickCategoryName('');
     resetReceiptState();
@@ -172,6 +178,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
     setTitle(exp.title);
     setAmount(String(exp.amount));
     setPaymentMode(exp.paymentMode === 'Cheque' ? 'Cheque' : 'Cash');
+    setIsExcluded(Boolean(exp.isExcluded));
     setShowQuickCategory(false);
     setQuickCategoryName('');
     resetReceiptState();
@@ -195,6 +202,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   const closeDrawer = () => {
     setLocalModalOpen(false);
     setEditingExpense(null);
+    setIsExcluded(false);
     setShowQuickCategory(false);
     setQuickCategoryName('');
     resetReceiptState();
@@ -209,6 +217,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
       setTitle('');
       setAmount('');
       setPaymentMode('Cash');
+      setIsExcluded(false);
       setShowQuickCategory(false);
       setQuickCategoryName('');
       resetReceiptState();
@@ -332,9 +341,17 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   }, [expenses, selectedMonthFilter, categoryFilter, searchQuery]);
 
   const filteredTotal = useMemo(
-    () => filteredExpenses.reduce((sum, e) => sum + e.amount, 0),
+    () =>
+      filteredExpenses.reduce((sum, e) => (e.isExcluded ? sum : sum + e.amount), 0),
     [filteredExpenses]
   );
+
+  const filteredExcludedCount = useMemo(
+    () => filteredExpenses.filter((e) => e.isExcluded).length,
+    [filteredExpenses]
+  );
+
+  const filteredActiveCount = filteredExpenses.length - filteredExcludedCount;
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -351,19 +368,43 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
         amount: Number(amount),
         paymentMode,
         hasReceipt: editingExpense?.hasReceipt,
+        isExcluded,
         receiptAttachment: pendingReceipt,
         removeReceipt,
         createdBy: currentUid,
       });
       onNotify(
         'success',
-        editingExpense ? 'Expense record updated.' : 'Society expense recorded.'
+        editingExpense
+          ? 'Expense record updated.'
+          : isExcluded
+            ? 'Reference entry recorded (struck out from expense totals).'
+            : 'Society expense recorded.'
       );
       closeDrawer();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Unable to save expense.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleToggleStrikeout = async (exp: SocietyExpense) => {
+    if (!isAdminView) return;
+    const nextExcluded = !exp.isExcluded;
+    setTogglingStrikeId(exp.expenseId);
+    try {
+      await toggleSocietyExpenseExcluded(exp.expenseId, nextExcluded);
+      onNotify(
+        'success',
+        nextExcluded
+          ? `Struck out "${exp.title}" — kept as entry only and excluded from expense totals.`
+          : `Restored "${exp.title}" to active expense totals.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to update strikeout status.');
+    } finally {
+      setTogglingStrikeId(null);
     }
   };
 
@@ -383,13 +424,14 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   const handleExportCsv = () => {
     downloadCsv(
       `society-expenses-${fyId}.csv`,
-      ['Date', 'Month', 'Category', 'Description', 'Payment Mode', 'Receipt Attached', 'Amount (INR)'],
+      ['Date', 'Month', 'Category', 'Description', 'Payment Mode', 'Status', 'Receipt Attached', 'Amount (INR)'],
       filteredExpenses.map((e) => [
         e.expenseDate,
         e.monthLabel,
         e.category,
         e.title,
         e.paymentMode,
+        e.isExcluded ? 'Struck Out (Entry Only)' : 'Expense',
         e.hasReceipt ? 'Yes' : 'No',
         e.amount,
       ])
@@ -501,7 +543,11 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
 
           <div className="flex items-center gap-2.5">
             <div className="text-xs text-slate-500 hidden sm:block">
-              Showing <span className="font-mono font-medium text-slate-800">{filteredExpenses.length}</span> ·{' '}
+              Showing <span className="font-mono font-medium text-slate-800">{filteredActiveCount}</span>
+              {filteredExcludedCount > 0 && (
+                <span className="text-slate-400"> (+{filteredExcludedCount} entry-only)</span>
+              )}{' '}
+              ·{' '}
               <span className="font-mono tabular-nums font-semibold text-slate-900">
                 {formatINR(filteredTotal)}
               </span>
@@ -580,78 +626,132 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredExpenses.map((exp) => (
-                  <tr
-                    key={exp.expenseId}
-                    className="hover:bg-slate-50/80 transition-colors"
-                  >
-                    <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-xs text-slate-600">
-                      {formatDisplayDate(exp.expenseDate)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-slate-900">{exp.title}</div>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-700">
-                      <span className="inline-flex items-center gap-2">
-                        <span
-                          className="w-2 h-2 rounded-xs shrink-0"
-                          style={{
-                            backgroundColor: getCategoryColor(exp.category, expenseCategories),
-                          }}
-                        />
-                        {exp.category}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600">
-                      {exp.paymentMode}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs">
-                      {exp.hasReceipt ? (
-                        <button
-                          type="button"
-                          onClick={() => openReceiptViewer(exp)}
-                          className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-medium cursor-pointer"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" />
-                          View
-                        </button>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums font-semibold text-slate-900">
-                      {formatINR(exp.amount)}
-                    </td>
-                    {isAdminView && (
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditDrawer(exp)}
-                            title="Edit expense"
-                            className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(exp.expenseId)}
-                            disabled={deletingId === exp.expenseId}
-                            title="Delete expense"
-                            className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 disabled:opacity-40 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                {filteredExpenses.map((exp) => {
+                  const struck = Boolean(exp.isExcluded);
+                  return (
+                    <tr
+                      key={exp.expenseId}
+                      className={`transition-colors ${
+                        struck ? 'bg-slate-50/80 hover:bg-slate-100/70' : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      <td
+                        className={`py-3 px-4 whitespace-nowrap font-mono tabular-nums text-xs ${
+                          struck ? 'line-through text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {formatDisplayDate(exp.expenseDate)}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="py-3 px-4">
+                        <div
+                          className={`font-medium ${
+                            struck ? 'line-through text-slate-400' : 'text-slate-900'
+                          }`}
+                        >
+                          {exp.title}
+                        </div>
+                        {struck && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Entry only · Not counted in expenses
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        className={`py-3 px-4 whitespace-nowrap text-xs ${
+                          struck ? 'line-through text-slate-400' : 'text-slate-700'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-xs shrink-0 ${struck ? 'opacity-40' : ''}`}
+                            style={{
+                              backgroundColor: getCategoryColor(exp.category, expenseCategories),
+                            }}
+                          />
+                          {exp.category}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-3 px-4 whitespace-nowrap text-xs ${
+                          struck ? 'line-through text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {exp.paymentMode}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-xs">
+                        {exp.hasReceipt ? (
+                          <button
+                            type="button"
+                            onClick={() => openReceiptViewer(exp)}
+                            className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-medium cursor-pointer"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            View
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums font-semibold ${
+                          struck ? 'line-through text-slate-400' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatINR(exp.amount)}
+                      </td>
+                      {isAdminView && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStrikeout(exp)}
+                              disabled={togglingStrikeId === exp.expenseId}
+                              title={
+                                struck
+                                  ? 'Restore as active expense'
+                                  : 'Strike out (keep as entry only, exclude from totals)'
+                              }
+                              className={`p-1.5 rounded-md transition-colors disabled:opacity-40 cursor-pointer ${
+                                struck
+                                  ? 'text-emerald-700 hover:bg-emerald-50'
+                                  : 'text-slate-500 hover:text-amber-700 hover:bg-amber-50'
+                              }`}
+                            >
+                              {struck ? (
+                                <RotateCcw className="w-4 h-4" />
+                              ) : (
+                                <Strikethrough className="w-4 h-4" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditDrawer(exp)}
+                              title="Edit expense"
+                              className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(exp.expenseId)}
+                              disabled={deletingId === exp.expenseId}
+                              title="Delete expense"
+                              className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 disabled:opacity-40 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="border-t border-slate-200 bg-slate-50/70">
                   <td colSpan={5} className="py-3 px-4 text-xs font-medium text-slate-600">
-                    Filtered Total ({filteredExpenses.length} entries)
+                    Filtered Expense Total ({filteredActiveCount} counted
+                    {filteredExcludedCount > 0 ? ` · ${filteredExcludedCount} struck out excluded` : ''})
                   </td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums text-sm font-semibold text-slate-900">
                     {formatINR(filteredTotal)}
@@ -805,6 +905,24 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
                 />
               </div>
+
+              {/* Strikeout Option: Keep as Reference Entry Only */}
+              <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isExcluded}
+                  onChange={(e) => setIsExcluded(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700 cursor-pointer"
+                />
+                <span className="text-xs leading-relaxed">
+                  <span className="font-medium text-slate-800 block">
+                    Strike out entry (exclude from expense totals)
+                  </span>
+                  <span className="text-slate-500">
+                    Keep this row visible in the ledger as a struck-out reference entry without counting it in dashboard expenses, category totals, or reports.
+                  </span>
+                </span>
+              </label>
 
               {/* Optional Payment Receipt Image Upload */}
               <div>

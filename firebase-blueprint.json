@@ -406,6 +406,10 @@
           "type": "boolean",
           "description": "Whether a payment receipt image is stored in /expenses/{expenseId}/attachments/receipt."
         },
+        "isExcluded": {
+          "type": "boolean",
+          "description": "Whether this entry is struck out for reference only and excluded from expense totals and dashboard reports."
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,
