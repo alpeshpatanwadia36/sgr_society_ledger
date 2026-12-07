@@ -122,7 +122,11 @@ export async function authorizeAndProvisionUser(user: User): Promise<{
     return { authorized: false, role: 'member', profile: null };
   }
 
-  const effectiveRole: UserRole = isAdmin ? 'admin' : 'member';
+  const effectiveRole: UserRole = isAdmin
+    ? 'admin'
+    : hasActiveInvite && invite?.role === 'treasurer'
+      ? 'treasurer'
+      : 'member';
 
   // Auto-provision or sync /members/{uid} directly from Admin Invite (zero registration form)
   let profile = existingProfile;
@@ -284,8 +288,19 @@ export async function saveMemberInvite(input: {
       );
     }
 
-    // If member already signed in previously, keep their /members/{uid} profile synchronized
+    // If member already signed in previously, keep their /members/{uid} profile and /admins registry synchronized
     if (existingData?.linkedUid) {
+      if (input.role === 'admin') {
+        await setDoc(doc(db, 'admins', existingData.linkedUid), {
+          uid: existingData.linkedUid,
+          displayName: input.fullName.trim().slice(0, SCHEMA_LIMITS.fullNameMax),
+          email: emailKey.slice(0, SCHEMA_LIMITS.emailMax),
+          grantedBy: input.invitedBy,
+          createdAt: serverTimestamp(),
+        });
+      } else if (existingData.linkedUid !== input.invitedBy) {
+        await deleteDoc(doc(db, 'admins', existingData.linkedUid));
+      }
       await updateDoc(doc(db, 'members', existingData.linkedUid), {
         fullName: input.fullName.trim().slice(0, SCHEMA_LIMITS.fullNameMax),
         phone: input.phone.trim().slice(0, SCHEMA_LIMITS.phoneMax),

@@ -1,6 +1,6 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type UserRole = 'admin' | 'member';
+export type UserRole = 'admin' | 'treasurer' | 'member';
 export type MemberStatus = 'active' | 'inactive';
 export type FyStatus = 'open' | 'closed';
 export type DueType = 'maintenance' | 'special_levy';

@@ -86,8 +86,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "member"],
-          "description": "Assigned role upon Google Sign-In."
+          "enum": ["admin", "treasurer", "member"],
+          "description": "Assigned role upon Google Sign-In (admin: full access, treasurer: view ledgers and add expenses only, member: view only)."
         },
         "status": {
           "type": "string",
@@ -173,7 +173,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "member"],
+          "enum": ["admin", "treasurer", "member"],
           "description": "Role label synchronized from admin invite."
         },
         "status": {
@@ -411,7 +411,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of admin who recorded the expense."
+          "description": "UID of admin or treasurer who recorded the expense."
         },
         "createdAt": {
           "type": "string",
@@ -913,7 +913,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of admin who uploaded the receipt."
+          "description": "UID of admin or treasurer who uploaded the receipt."
         },
         "updatedAt": {
           "type": "string",

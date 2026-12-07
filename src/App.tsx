@@ -70,7 +70,9 @@ function SocietyLedgerApp() {
   // Admin can preview Member experience without losing real admin authority
   const [previewMemberMode, setPreviewMemberMode] = useState(false);
   const isActualAdmin = resolvedRole === 'admin';
+  const isTreasurer = resolvedRole === 'treasurer';
   const isAdminView = isActualAdmin && !previewMemberMode;
+  const canAddExpense = isAdminView || (!previewMemberMode && isTreasurer);
 
   // Navigation & Global FY State
   const [activeView, setActiveView] = useState<AppView>('overview');
@@ -435,8 +437,16 @@ function SocietyLedgerApp() {
               </div>
               <div className="text-xs text-slate-500 truncate mt-0.5">
                 Flat {memberProfile.flatNumber} ·{' '}
-                <span className="text-emerald-700 font-medium">
-                  {isActualAdmin ? 'Admin' : 'Member'}
+                <span
+                  className={
+                    isActualAdmin
+                      ? 'text-emerald-700 font-medium'
+                      : isTreasurer
+                        ? 'text-sky-700 font-medium'
+                        : 'text-slate-600 font-medium'
+                  }
+                >
+                  {isActualAdmin ? 'Admin' : isTreasurer ? 'Treasurer' : 'Member'}
                 </span>
               </div>
             </div>
@@ -489,11 +499,11 @@ function SocietyLedgerApp() {
               </span>
             )}
 
-            {isAdminView && activeFy && (
+            {canAddExpense && activeFy && (
               <button
                 type="button"
                 onClick={() => {
-                  if (activeView === 'income') {
+                  if (isAdminView && activeView === 'income') {
                     setOpenIncomeModal(true);
                   } else {
                     setActiveView('expenses');
@@ -503,7 +513,7 @@ function SocietyLedgerApp() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {activeView === 'income' ? 'Record Income' : 'Record Expense'}
+                {isAdminView && activeView === 'income' ? 'Record Income' : 'Record Expense'}
               </button>
             )}
           </div>
@@ -518,9 +528,11 @@ function SocietyLedgerApp() {
               expenses={activeFyExpenses}
               allFyExpenses={allExpenses}
               incomes={activeFyIncomes}
+              allFyIncomes={allIncomes}
               expenseCategories={expenseCategories}
               isAdminView={isAdminView}
               isActualAdmin={isActualAdmin}
+              canAddExpense={canAddExpense}
               loading={dataLoading}
               onNavigateAdmin={() => {
                 setAdminTab('fy');
@@ -532,6 +544,7 @@ function SocietyLedgerApp() {
               }}
               onDrilldownMonth={handleDrilldownMonth}
               onNavigateIncome={() => setActiveView('income')}
+              onNavigateExpenses={() => setActiveView('expenses')}
             />
           )}
 
@@ -541,6 +554,7 @@ function SocietyLedgerApp() {
               expenses={activeFyExpenses}
               expenseCategories={expenseCategories}
               isAdminView={isAdminView}
+              canAddExpense={canAddExpense}
               currentUid={user.uid}
               selectedMonthFilter={expenseMonthFilter}
               onMonthFilterChange={setExpenseMonthFilter}

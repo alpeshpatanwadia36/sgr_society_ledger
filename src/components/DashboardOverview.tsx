@@ -1,23 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
   ComposedChart,
-  Legend,
-  Line,
-  Pie,
-  PieChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, CalendarRange, Plus, Receipt } from 'lucide-react';
+import { ArrowUpRight, CalendarRange, Landmark, Plus, Receipt } from 'lucide-react';
 import {
   getCategoryColor,
+  SOCIETY_INCOME_SOURCES,
   type ExpenseCategory,
   type ExpenseCategoryItem,
   type FinancialYear,
@@ -36,15 +31,24 @@ interface DashboardOverviewProps {
   expenses: SocietyExpense[];
   allFyExpenses: SocietyExpense[];
   incomes: SocietyIncome[];
+  allFyIncomes: SocietyIncome[];
   expenseCategories: ExpenseCategoryItem[];
   isAdminView: boolean;
   isActualAdmin: boolean;
+  canAddExpense: boolean;
   loading: boolean;
   onNavigateAdmin: () => void;
   onOpenNewExpense: () => void;
   onDrilldownMonth: (fyMonthIndex: number) => void;
   onNavigateIncome: () => void;
+  onNavigateExpenses: () => void;
 }
+
+const INCOME_SOURCE_COLORS: Record<string, string> = {
+  FD: '#047857',
+  'Annual Maintenance': '#0369a1',
+  'Other Income': '#b45309',
+};
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   activeFy,
@@ -52,15 +56,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   expenses,
   allFyExpenses,
   incomes,
+  allFyIncomes,
   expenseCategories,
-  isAdminView,
+  isAdminView: _isAdminView,
   isActualAdmin,
+  canAddExpense,
   loading,
   onNavigateAdmin,
   onOpenNewExpense,
   onDrilldownMonth,
   onNavigateIncome,
+  onNavigateExpenses,
 }) => {
+  const [incomeListScope, setIncomeListScope] = useState<'active' | 'all'>('active');
+  const [expenseListScope, setExpenseListScope] = useState<'active' | 'all'>('active');
   const fyId = activeFy?.fyId ?? 'FY2026-27';
   const fiscalMonths = useMemo(() => getFiscalMonthsForFy(fyId), [fyId]);
 
@@ -106,38 +115,114 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     });
   }, [fiscalMonths, expenses, incomes, monthlyBudgetTarget]);
 
-  // Category aggregation
+  // Category aggregation (with voucher count) for selected Financial Year
   const categoryBreakdown = useMemo(() => {
-    const map = new Map<ExpenseCategory, number>();
+    const map = new Map<ExpenseCategory, { amount: number; count: number }>();
     for (const exp of expenses) {
-      map.set(exp.category, (map.get(exp.category) ?? 0) + exp.amount);
+      const prev = map.get(exp.category) ?? { amount: 0, count: 0 };
+      map.set(exp.category, { amount: prev.amount + exp.amount, count: prev.count + 1 });
     }
     return Array.from(map.entries())
-      .map(([category, amount]) => ({
+      .map(([category, stats]) => ({
         category,
-        amount,
-        share: totalSpent > 0 ? (amount / totalSpent) * 100 : 0,
+        amount: stats.amount,
+        count: stats.count,
+        share: totalSpent > 0 ? (stats.amount / totalSpent) * 100 : 0,
         color: getCategoryColor(category, expenseCategories),
       }))
       .sort((a, b) => b.amount - a.amount);
   }, [expenses, totalSpent, expenseCategories]);
 
-  // Year-over-Year comparison across all FYs
-  const yoyComparison = useMemo(() => {
-    return [...allFinancialYears]
-      .sort((a, b) => a.startDate.localeCompare(b.startDate))
-      .map((fy) => {
-        const fySpend = allFyExpenses
-          .filter((e) => e.financialYearId === fy.fyId)
+  // Sorted Financial Years (chronological) for multi-year category list mode
+  const sortedFinancialYears = useMemo(
+    () => [...allFinancialYears].sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    [allFinancialYears]
+  );
+
+  // Society Income by Category (Active FY)
+  const incomeCategoryBreakdown = useMemo(() => {
+    const map = new Map<string, { amount: number; count: number }>();
+    for (const src of SOCIETY_INCOME_SOURCES) {
+      map.set(src, { amount: 0, count: 0 });
+    }
+    for (const inc of incomes) {
+      const prev = map.get(inc.source) ?? { amount: 0, count: 0 };
+      map.set(inc.source, { amount: prev.amount + inc.netAmount, count: prev.count + 1 });
+    }
+    return Array.from(map.entries())
+      .map(([source, stats]) => ({
+        source,
+        amount: stats.amount,
+        count: stats.count,
+        share: totalSocietyIncome > 0 ? (stats.amount / totalSocietyIncome) * 100 : 0,
+        color: INCOME_SOURCE_COLORS[source] ?? '#475569',
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [incomes, totalSocietyIncome]);
+
+  // Multi-FY Society Income by Category (when viewing All FYs)
+  const multiFyIncomeMatrix = useMemo(() => {
+    const sources = new Set<string>(SOCIETY_INCOME_SOURCES);
+    for (const inc of allFyIncomes) sources.add(inc.source);
+    const fyTotals: Record<string, number> = {};
+    for (const fy of sortedFinancialYears) fyTotals[fy.fyId] = 0;
+
+    let grandTotal = 0;
+    const rows = Array.from(sources).map((source) => {
+      const byFy: Record<string, number> = {};
+      let rowTotal = 0;
+      for (const fy of sortedFinancialYears) {
+        const amt = allFyIncomes
+          .filter((i) => i.financialYearId === fy.fyId && i.source === source)
+          .reduce((s, i) => s + i.netAmount, 0);
+        byFy[fy.fyId] = amt;
+        fyTotals[fy.fyId] += amt;
+        rowTotal += amt;
+      }
+      grandTotal += rowTotal;
+      return {
+        source,
+        byFy,
+        total: rowTotal,
+        color: INCOME_SOURCE_COLORS[source] ?? '#475569',
+      };
+    });
+
+    rows.sort((a, b) => b.total - a.total);
+    return { rows, fyTotals, grandTotal };
+  }, [allFyIncomes, sortedFinancialYears]);
+
+  // Multi-FY Society Expenses by Category (when viewing All FYs)
+  const multiFyExpenseMatrix = useMemo(() => {
+    const categories = new Set<string>();
+    for (const exp of allFyExpenses) categories.add(exp.category);
+    const fyTotals: Record<string, number> = {};
+    for (const fy of sortedFinancialYears) fyTotals[fy.fyId] = 0;
+
+    let grandTotal = 0;
+    const rows = Array.from(categories).map((category) => {
+      const byFy: Record<string, number> = {};
+      let rowTotal = 0;
+      for (const fy of sortedFinancialYears) {
+        const amt = allFyExpenses
+          .filter((e) => e.financialYearId === fy.fyId && e.category === category)
           .reduce((s, e) => s + e.amount, 0);
-        return {
-          fyId: fy.fyId,
-          label: fy.label,
-          budget: fy.annualBudget,
-          spent: fySpend,
-        };
-      });
-  }, [allFinancialYears, allFyExpenses]);
+        byFy[fy.fyId] = amt;
+        fyTotals[fy.fyId] += amt;
+        rowTotal += amt;
+      }
+      grandTotal += rowTotal;
+      return {
+        category,
+        byFy,
+        total: rowTotal,
+        color: getCategoryColor(category, expenseCategories),
+      };
+    });
+
+    rows.sort((a, b) => b.total - a.total);
+    return { rows, fyTotals, grandTotal };
+  }, [allFyExpenses, sortedFinancialYears, expenseCategories]);
 
   if (loading) {
     return (
@@ -147,10 +232,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <div key={i} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
           ))}
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 h-80 bg-white border border-slate-200 rounded-xl animate-pulse" />
-          <div className="lg:col-span-4 h-80 bg-white border border-slate-200 rounded-xl animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
+          <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
         </div>
+        <div className="h-80 bg-white border border-slate-200 rounded-xl animate-pulse" />
       </div>
     );
   }
@@ -265,295 +351,448 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
       </div>
 
-      {/* Primary Charts Row: Monthly Expense Bar Chart (8 cols) + Category Donut (4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
+      {/* Financial Year-wise Category List Row: Society Income (Left) + Society Expenses (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        {/* Left Widget: Society Income by Category (List-wise with Total) */}
+        <div className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Monthly Society Expenses · {activeFy?.label}
+                Society Income by Category
+                {incomeListScope === 'active' && activeFy ? ` · ${activeFy.label}` : ' · All Financial Years'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                1 April {activeFy?.startDate.slice(0, 4)} to 31 March {activeFy?.endDate.slice(0, 4)} · Click any month bar to inspect itemized expenses
+                Category-wise society income breakdown and total
               </p>
             </div>
-            {isAdminView && (
+            <div className="flex items-center gap-2 shrink-0">
+              {sortedFinancialYears.length > 1 && (
+                <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-md text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setIncomeListScope('active')}
+                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                      incomeListScope === 'active'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {activeFy?.label ?? 'Active FY'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIncomeListScope('all')}
+                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                      incomeListScope === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Year-wise
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={onOpenNewExpense}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={onNavigateIncome}
+                className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Add Expense
+                Ledger
+                <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
           </div>
 
-          <div className="mt-5 h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={monthlyChartData}
-                margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="month"
-                  tick={{ fontSize: 12, fill: '#475569' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={formatCompactINR}
-                  tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'JetBrains Mono' }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={62}
-                />
-                <Tooltip
-                  formatter={(value) => [formatINR(Number(value ?? 0)), 'Monthly Spend']}
-                  labelFormatter={(_, payload) =>
-                    String(payload?.[0]?.payload?.fullLabel ?? '')
-                  }
-                  contentStyle={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
-                  }}
-                />
-                {monthlyBudgetTarget > 0 && (
-                  <ReferenceLine
-                    y={monthlyBudgetTarget}
-                    stroke="#b45309"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `Monthly Budget ${formatCompactINR(monthlyBudgetTarget)}`,
-                      position: 'insideTopRight',
-                      fill: '#b45309',
-                      fontSize: 11,
-                    }}
-                  />
-                )}
-                <Bar
-                  dataKey="expense"
-                  name="Monthly Expense"
-                  fill="#047857"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={36}
-                  className="cursor-pointer"
-                  onClick={(entry) => {
-                    const idx = (entry?.payload as { fyMonthIndex?: number } | undefined)
-                      ?.fyMonthIndex;
-                    if (typeof idx === 'number') {
-                      onDrilldownMonth(idx);
-                    }
-                  }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
-          <div className="pb-4 border-b border-slate-100">
-            <h2 className="text-base font-semibold text-slate-900">
-              Expense Share by Category
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Distribution across {categoryBreakdown.length} active categories
-            </p>
-          </div>
-
-          {categoryBreakdown.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center py-10 text-center">
-              <Receipt className="w-6 h-6 text-slate-300" />
-              <p className="mt-2 text-sm text-slate-500">No expenses logged for this FY</p>
+          {incomeListScope === 'all' && sortedFinancialYears.length > 1 ? (
+            <div className="flex-1 overflow-x-auto flex flex-col justify-between">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 px-5">Income Category</th>
+                    {sortedFinancialYears.map((fy) => (
+                      <th key={fy.fyId} className="py-2.5 px-3 text-right whitespace-nowrap">
+                        {fy.label}
+                      </th>
+                    ))}
+                    <th className="py-2.5 px-5 text-right whitespace-nowrap">Total (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {multiFyIncomeMatrix.rows.map((row) => (
+                    <tr key={row.source} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-5 font-medium text-slate-800 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2.5">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: row.color }}
+                          />
+                          {row.source}
+                        </span>
+                      </td>
+                      {sortedFinancialYears.map((fy) => (
+                        <td
+                          key={fy.fyId}
+                          className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap"
+                        >
+                          {formatINR(row.byFy[fy.fyId] ?? 0)}
+                        </td>
+                      ))}
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                        {formatINR(row.total)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50/80 text-sm">
+                    <td className="py-3 px-5 font-semibold text-slate-900">Total Society Income</td>
+                    {sortedFinancialYears.map((fy) => (
+                      <td
+                        key={fy.fyId}
+                        className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-800 whitespace-nowrap"
+                      >
+                        {formatINR(multiFyIncomeMatrix.fyTotals[fy.fyId] ?? 0)}
+                      </td>
+                    ))}
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                      {formatINR(multiFyIncomeMatrix.grandTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          ) : incomes.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center py-12 px-6 text-center">
+              <Landmark className="w-6 h-6 text-slate-300" />
+              <p className="mt-2 text-sm text-slate-500">
+                No society income recorded for {activeFy?.label ?? 'this financial year'}
+              </p>
             </div>
           ) : (
-            <>
-              <div className="h-48 w-full mt-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoryBreakdown}
-                      dataKey="amount"
-                      nameKey="category"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={48}
-                      outerRadius={76}
-                      paddingAngle={2}
-                    >
-                      {categoryBreakdown.map((entry) => (
-                        <Cell key={entry.category} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(value) => formatINR(Number(value ?? 0))}
-                      contentStyle={{
-                        backgroundColor: '#ffffff',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '8px',
-                        fontSize: '12px',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
+            <div className="flex-1 overflow-x-auto flex flex-col justify-between">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 px-5">Income Category</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Entries</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Share</th>
+                    <th className="py-2.5 px-5 text-right whitespace-nowrap">Amount (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {incomeCategoryBreakdown.map((item) => (
+                    <tr key={item.source} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-5 font-medium text-slate-800">
+                        <span className="inline-flex items-center gap-2.5">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          {item.source}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-600">
+                        {item.count}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-500">
+                        {item.share.toFixed(1)}%
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                        {formatINR(item.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50/80 text-sm">
+                    <td className="py-3 px-5 font-semibold text-slate-900">
+                      Total Society Income
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-700">
+                      {incomes.length}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-600">
+                      100%
+                    </td>
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                      {formatINR(totalSocietyIncome)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
 
-              <div className="mt-2 divide-y divide-slate-100 overflow-y-auto max-h-48">
-                {categoryBreakdown.map((item) => (
-                  <div
-                    key={item.category}
-                    className="py-2 flex items-center justify-between gap-2 text-xs"
+        {/* Right Widget: Financial Year-wise Expenses by Category (List-wise with Total) */}
+        <div className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Expenses by Category
+                {expenseListScope === 'active' && activeFy ? ` · ${activeFy.label}` : ' · All Financial Years'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Financial year-wise expense breakdown by category and total
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {sortedFinancialYears.length > 1 && (
+                <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-md text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setExpenseListScope('active')}
+                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                      expenseListScope === 'active'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: item.color }}
-                      />
-                      <span className="text-slate-700 truncate">{item.category}</span>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums">
-                      <span className="text-slate-900 font-medium">{formatINR(item.amount)}</span>
-                      <span className="text-slate-500 w-10 text-right">
-                        {item.share.toFixed(0)}%
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                    {activeFy?.label ?? 'Active FY'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpenseListScope('all')}
+                    className={`px-2 py-1 rounded font-medium transition-colors cursor-pointer ${
+                      expenseListScope === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Year-wise
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onNavigateExpenses}
+                className="inline-flex items-center gap-0.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap cursor-pointer"
+              >
+                Ledger
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {expenseListScope === 'all' && sortedFinancialYears.length > 1 ? (
+            multiFyExpenseMatrix.rows.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center py-12 px-6 text-center">
+                <Receipt className="w-6 h-6 text-slate-300" />
+                <p className="mt-2 text-sm text-slate-500">
+                  No expenses logged across financial years yet
+                </p>
               </div>
-            </>
+            ) : (
+              <div className="flex-1 overflow-x-auto flex flex-col justify-between">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-5">Expense Category</th>
+                      {sortedFinancialYears.map((fy) => (
+                        <th key={fy.fyId} className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {fy.label}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-5 text-right whitespace-nowrap">Total (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {multiFyExpenseMatrix.rows.map((row) => (
+                      <tr key={row.category} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-5 font-medium text-slate-800 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-2.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-xs shrink-0"
+                              style={{ backgroundColor: row.color }}
+                            />
+                            {row.category}
+                          </span>
+                        </td>
+                        {sortedFinancialYears.map((fy) => (
+                          <td
+                            key={fy.fyId}
+                            className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap"
+                          >
+                            {formatINR(row.byFy[fy.fyId] ?? 0)}
+                          </td>
+                        ))}
+                        <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                          {formatINR(row.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 bg-slate-50/80 text-sm">
+                      <td className="py-3 px-5 font-semibold text-slate-900">
+                        Total Expenses
+                      </td>
+                      {sortedFinancialYears.map((fy) => (
+                        <td
+                          key={fy.fyId}
+                          className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-800 whitespace-nowrap"
+                        >
+                          {formatINR(multiFyExpenseMatrix.fyTotals[fy.fyId] ?? 0)}
+                        </td>
+                      ))}
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                        {formatINR(multiFyExpenseMatrix.grandTotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )
+          ) : categoryBreakdown.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center py-12 px-6 text-center">
+              <Receipt className="w-6 h-6 text-slate-300" />
+              <p className="mt-2 text-sm text-slate-500">
+                No expenses recorded for {activeFy?.label ?? 'this financial year'}
+              </p>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-x-auto flex flex-col justify-between">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 px-5">Expense Category</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Vouchers</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Share</th>
+                    <th className="py-2.5 px-5 text-right whitespace-nowrap">Amount (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {categoryBreakdown.map((item) => (
+                    <tr key={item.category} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-5 font-medium text-slate-800">
+                        <span className="inline-flex items-center gap-2.5">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          {item.category}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-600">
+                        {item.count}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-500">
+                        {item.share.toFixed(1)}%
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatINR(item.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50/80 text-sm">
+                    <td className="py-3 px-5 font-semibold text-slate-900">
+                      Total Expenses
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-700">
+                      {expenses.length}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-semibold text-slate-600">
+                      100%
+                    </td>
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                      {formatINR(totalSpent)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Secondary Analytics Row: Monthly Cashflow (Income vs Expenses) + Year-over-Year Comparison */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
-          <div className="pb-4 border-b border-slate-100">
+      {/* Bottom Chart Row: Full-width Monthly Society Expenses */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Monthly Cashflow: Income vs. Expenses
+              Monthly Society Expenses · {activeFy?.label}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Compare society income (FD, Annual Maintenance, Other) against monthly expenses across April – March
+              1 April {activeFy?.startDate.slice(0, 4)} to 31 March {activeFy?.endDate.slice(0, 4)} · Click any month bar to inspect itemized expenses
             </p>
           </div>
-
-          <div className="mt-5 h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={monthlyChartData}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="month"
-                  tick={{ fontSize: 12, fill: '#475569' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={formatCompactINR}
-                  tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'JetBrains Mono' }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={62}
-                />
-                <Tooltip
-                  formatter={(value, name) => [
-                    formatINR(Number(value ?? 0)),
-                    String(name ?? ''),
-                  ]}
-                  contentStyle={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                  }}
-                />
-                <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
-                <Bar
-                  dataKey="income"
-                  name="Society Income"
-                  fill="#047857"
-                  radius={[3, 3, 0, 0]}
-                  maxBarSize={20}
-                />
-                <Bar
-                  dataKey="expense"
-                  name="Society Expenses"
-                  fill="#475569"
-                  radius={[3, 3, 0, 0]}
-                  maxBarSize={20}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {canAddExpense && (
+            <button
+              type="button"
+              onClick={onOpenNewExpense}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Expense
+            </button>
+          )}
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
-          <div className="pb-4 border-b border-slate-100">
-            <h2 className="text-base font-semibold text-slate-900">
-              Year-over-Year Budget vs. Actual
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Annual expenditure comparison across configured financial years
-            </p>
-          </div>
-
-          <div className="mt-5 h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={yoyComparison}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 12, fill: '#475569' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={formatCompactINR}
-                  tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'JetBrains Mono' }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={62}
-                />
-                <Tooltip
-                  formatter={(value, name) => [
-                    formatINR(Number(value ?? 0)),
-                    String(name ?? ''),
-                  ]}
-                  contentStyle={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '8px',
-                    fontSize: '12px',
+        <div className="mt-5 h-72 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={monthlyChartData}
+              margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis
+                dataKey="month"
+                tick={{ fontSize: 12, fill: '#475569' }}
+                axisLine={{ stroke: '#cbd5e1' }}
+                tickLine={false}
+              />
+              <YAxis
+                tickFormatter={formatCompactINR}
+                tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'JetBrains Mono' }}
+                axisLine={false}
+                tickLine={false}
+                width={62}
+              />
+              <Tooltip
+                formatter={(value) => [formatINR(Number(value ?? 0)), 'Monthly Spend']}
+                labelFormatter={(_, payload) =>
+                  String(payload?.[0]?.payload?.fullLabel ?? '')
+                }
+                contentStyle={{
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
+                }}
+              />
+              {monthlyBudgetTarget > 0 && (
+                <ReferenceLine
+                  y={monthlyBudgetTarget}
+                  stroke="#b45309"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Monthly Budget ${formatCompactINR(monthlyBudgetTarget)}`,
+                    position: 'insideTopRight',
+                    fill: '#b45309',
+                    fontSize: 11,
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
-                <Bar
-                  dataKey="spent"
-                  name="Actual Spend"
-                  fill="#047857"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={42}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="budget"
-                  name="Annual Budget"
-                  stroke="#b45309"
-                  strokeWidth={2}
-                  dot={{ r: 4, fill: '#b45309' }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
+              )}
+              <Bar
+                dataKey="expense"
+                name="Monthly Expense"
+                fill="#047857"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={36}
+                className="cursor-pointer"
+                onClick={(entry) => {
+                  const idx = (entry?.payload as { fyMonthIndex?: number } | undefined)
+                    ?.fyMonthIndex;
+                  if (typeof idx === 'number') {
+                    onDrilldownMonth(idx);
+                  }
+                }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
         </div>
       </div>
     </div>

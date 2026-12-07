@@ -47,6 +47,7 @@ interface ExpenseLedgerViewProps {
   expenses: SocietyExpense[];
   expenseCategories: ExpenseCategoryItem[];
   isAdminView: boolean;
+  canAddExpense: boolean;
   currentUid: string;
   selectedMonthFilter: number | 'all';
   onMonthFilterChange: (month: number | 'all') => void;
@@ -61,6 +62,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   expenses,
   expenseCategories,
   isAdminView,
+  canAddExpense,
   currentUid,
   selectedMonthFilter,
   onMonthFilterChange,
@@ -163,6 +165,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   };
 
   const openEditDrawer = (exp: SocietyExpense) => {
+    if (!isAdminView) return;
     setEditingExpense(exp);
     setExpenseDate(exp.expenseDate);
     setCategory(exp.category);
@@ -335,7 +338,8 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFy) return;
+    if (!activeFy || !canAddExpense) return;
+    if (editingExpense && !isAdminView) return;
     setSubmitting(true);
     try {
       await saveSocietyExpense({
@@ -364,6 +368,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
   };
 
   const handleDelete = async (expenseId: string) => {
+    if (!isAdminView) return;
     setDeletingId(expenseId);
     try {
       await deleteSocietyExpense(expenseId);
@@ -422,7 +427,9 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
           </div>
           {!isAdminView && (
             <span className="text-xs text-slate-500">
-              Read-only transparency ledger · Managed by Society Committee
+              {canAddExpense
+                ? 'Treasurer access · Add new expenses (editing and deletion require Admin)'
+                : 'Read-only transparency ledger · Managed by Society Committee'}
             </span>
           )}
         </div>
@@ -521,7 +528,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
               Export CSV
             </button>
 
-            {isAdminView && (
+            {canAddExpense && (
               <button
                 type="button"
                 onClick={openCreateDrawer}
@@ -545,7 +552,7 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
                 ? 'Try clearing your month, category, or search filters.'
                 : 'Record society bills, repairs, and utilities for this financial year.'}
             </p>
-            {isAdminView && (
+            {canAddExpense && (
               <button
                 type="button"
                 onClick={openCreateDrawer}
@@ -657,8 +664,8 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
         )}
       </div>
 
-      {/* Admin Expense Entry Modal */}
-      {isAdminView && isDrawerOpen && (
+      {/* Admin & Treasurer Expense Entry Modal */}
+      {canAddExpense && (!editingExpense || isAdminView) && isDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
@@ -717,15 +724,17 @@ export const ExpenseLedgerView: React.FC<ExpenseLedgerViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label className="block text-xs font-medium text-slate-700">Category</label>
-                    <button
-                      type="button"
-                      onClick={() => setShowQuickCategory((prev) => !prev)}
-                      className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
-                    >
-                      {showQuickCategory ? 'Cancel' : '+ New Category'}
-                    </button>
+                    {isAdminView && (
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickCategory((prev) => !prev)}
+                        className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                      >
+                        {showQuickCategory ? 'Cancel' : '+ New Category'}
+                      </button>
+                    )}
                   </div>
-                  {showQuickCategory ? (
+                  {isAdminView && showQuickCategory ? (
                     <div className="flex items-center gap-1.5">
                       <input
                         type="text"
